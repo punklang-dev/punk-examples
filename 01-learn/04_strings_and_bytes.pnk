@@ -1,0 +1,67 @@
+// ============================================================================
+// 01-learn/04_strings_and_bytes.pnk
+// Lesson 4: Working with text as byte buffers (`bytes("...")`), ASCII helpers,
+//           word counting, palindrome checking, and substring search.
+// Run: ./punk 01-learn/04_strings_and_bytes.pnk
+// ============================================================================
+
+fn to_lower(c: i64) -> i64 {
+    if c >= 65 && c <= 90 { return c + 32 }
+    return c
+}
+
+fn count_words(s: &VecI64) -> i64 {
+    let n = vec_len(s)
+    let mut words = 0
+    let mut in_word = 0
+    for i in 0..n {
+        if s[i] == 32 || s[i] == 9 || s[i] == 10 {
+            in_word = 0
+        } else if in_word == 0 {
+            words += 1
+            in_word = 1
+        }
+    }
+    return words
+}
+
+fn is_palindrome(s: &VecI64) -> i64 {
+    let mut lo = 0
+    let mut hi = vec_len(s) - 1
+    while lo < hi {
+        if to_lower(s[lo]) != to_lower(s[hi]) { return 0 }
+        lo += 1
+        hi -= 1
+    }
+    return 1
+}
+
+// Naive O(n*m) substring search returning index or -1
+fn find_substr(haystack: &VecI64, needle: &VecI64) -> i64 {
+    let nh = vec_len(haystack)
+    let nn = vec_len(needle)
+    if nn == 0 || nn > nh { return -1 }
+    let limit = nh - nn + 1
+    for i in 0..limit {
+        let mut ok = 1
+        for j in 0..nn {
+            if haystack[i + j] != needle[j] { ok = 0  break }
+        }
+        if ok == 1 { return i }
+    }
+    return -1
+}
+
+fn main() -> i64 {
+    let sentence = bytes("punk compiles directly to native x86-64 machine code")
+    let needle   = bytes("native")
+    let word1    = bytes("Racecar")
+    let word2    = bytes("Compiler")
+
+    println("=== Lesson 4: Strings & Byte Processing ===")
+    println("Length: {} bytes, Words: {}", vec_len(&sentence), count_words(&sentence))
+    println("Index of 'native': {}", find_substr(&sentence, &needle))
+    println("is_palindrome('Racecar')  = {} (1=yes)", is_palindrome(&word1))
+    println("is_palindrome('Compiler') = {} (0=no)", is_palindrome(&word2))
+    return 0
+}

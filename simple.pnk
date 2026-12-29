@@ -1,4 +1,0 @@
-// Tan sencillo como Python, velocidad nativa x86-64 (sin fn main, sin tipos, sin llaves extra!)
-let x = 21
-let doble = x * 2
-println("Hola mundo en punk! 21 * 2 = {}", doble)

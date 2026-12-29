@@ -1,74 +1,85 @@
 # punk-examples
 
-Real, runnable, zero-dependency programs written in [**punk**](https://github.com/punklang-dev/punk) — from classic computer science algorithms and data structures to 60fps 3D games, raw syscall HTTP servers, and bare-metal hardware demos.
+Curated, real-world, zero-dependency examples for learning and mastering [**punk**](https://github.com/punklang-dev/punk) — organized progressively from your first variables to algorithms, raw Linux syscalls, ESP32-C3 firmware, and 60fps 3D games.
 
-Every single example compiles to a tiny static x86-64 ELF64 binary with **0 `libc`, 0 `libX11`, 0 GC, and 0 external libraries**.
+Every example is tested and compiles directly to native machine code with **0 `libc`, 0 `libX11`, 0 GC, and 0 external libraries**.
 
 ---
 
-## Quick Run
+## Quick Start
 
 ```bash
 git clone https://github.com/punklang-dev/punk.git
 git clone https://github.com/punklang-dev/punk-examples.git
 
-# Run any example directly (~2 ms compile + execute):
-./punk/punk punk-examples/quicksort_and_bsearch.pnk
+# Run any example in ~2 ms:
+./punk/punk punk-examples/01-learn/01_hello_and_variables.pnk
 
-# Or compile to a standalone static binary:
-./punk/punkc punk-examples/game_of_life.pnk /tmp/life && /tmp/life
+# Or compile to a standalone static ELF64 binary:
+./punk/punkc punk-examples/02-algorithms/game_of_life.pnk /tmp/life && /tmp/life
 ```
 
 ---
 
-## 1. Algorithms, Data Structures & Real Logic (Best Starting Points)
+## 1. Learn `punk` Step-by-Step (`01-learn/`)
 
-These examples are heavily commented and designed to teach idiomatic `punk` patterns (recursion, `&VecI64`/`&mut VecI64` borrowing, Structure-of-Arrays, byte buffers, and zero-allocation loops):
+Start here if you are new to `punk`. Each file is heavily commented and self-contained:
 
-| Example | Concepts Covered | What It Does |
+| # | Example | What You Will Learn |
 |---|---|---|
-| [**`quicksort_and_bsearch.pnk`**](quicksort_and_bsearch.pnk) | Recursion, Lomuto partition, `&mut VecI64`, Binary Search | Sorts an array in place, verifies sorted order, and runs O(log n) binary searches. |
-| [**`dijkstra_shortest_path.pnk`**](dijkstra_shortest_path.pnk) | Graphs, adjacency matrix, greedy relaxation, path reconstruction | Computes shortest paths from Node 0 across a weighted network and prints the optimal route `0 → 2 → 1 → 3 → 5`. |
-| [**`task_scheduler_soa.pnk`**](task_scheduler_soa.pnk) | Idiomatic **Structure-of-Arrays (SoA)**, priority scheduling | Zero-GC priority task scheduler over parallel `VecI64` columns with timeline and average wait metrics. |
-| [**`rle_compression.pnk`**](rle_compression.pnk) | `bytes("...")`, byte-stream encoding/decoding, round-trip checks | Compresses repetitive byte data by 81% using Run-Length Encoding and verifies exact byte-for-byte lossless restoration. |
-| [**`game_of_life.pnk`**](game_of_life.pnk) | 2D cellular automata, double-buffered grids, raw `sys_write_byte` | Runs Conway's Game of Life (Glider + Blinker on a 16×8 toroidal grid) and renders live ASCII generations. |
-| [**`sieve.pnk`**](sieve.pnk) | Sieve of Eratosthenes | Fast prime number sieve in pure integer arrays. |
-| [**`fibonacci.pnk`**](fibonacci.pnk) | Recursion & iteration | Classic Fibonacci sequence computation. |
+| 1 | [`01_hello_and_variables.pnk`](01-learn/01_hello_and_variables.pnk) | `let` vs `let mut`, arithmetic, `if`/`else`, `for`, `while`, `break`, and `println`. |
+| 2 | [`02_functions_and_recursion.pnk`](01-learn/02_functions_and_recursion.pnk) | Functions, Euclid's `gcd`/`lcm`, O(n) Fibonacci, and O(log n) binary exponentiation. |
+| 3 | [`03_vectors_and_borrowing.pnk`](01-learn/03_vectors_and_borrowing.pnk) | `VecI64`, `&VecI64` read-only borrows, `&mut VecI64` in-place mutation, stats & filtering. |
+| 4 | [`04_strings_and_bytes.pnk`](01-learn/04_strings_and_bytes.pnk) | `bytes("...")`, ASCII manipulation, word counting, palindrome check & substring search. |
 
 ---
 
-## 2. 60fps Native X11 Games (0 `libX11`, 0 SDL, 0 OpenGL)
+## 2. Algorithms & Data Structures (`02-algorithms/`)
 
-| Example | Binary Size | Description |
+Idiomatic, zero-GC implementations showing how to write fast, cache-friendly logic in `punk`:
+
+| Example | Highlights |
+|---|---|
+| [`quicksort_and_bsearch.pnk`](02-algorithms/quicksort_and_bsearch.pnk) | Recursive in-place Quicksort (Lomuto partition) + O(log n) Binary Search + sortedness verification. |
+| [`dijkstra_shortest_path.pnk`](02-algorithms/dijkstra_shortest_path.pnk) | Weighted directed graph shortest path with parent pointers and optimal route reconstruction. |
+| [`min_heap_priority_queue.pnk`](02-algorithms/min_heap_priority_queue.pnk) | Binary Min-Heap (`sift_up` / `sift_down`) on a flat `VecI64` with ascending heapsort extraction. |
+| [`task_scheduler_soa.pnk`](02-algorithms/task_scheduler_soa.pnk) | Idiomatic **Structure-of-Arrays (SoA)** priority task scheduler with turnaround & wait-time metrics. |
+| [`json_tokenizer.pnk`](02-algorithms/json_tokenizer.pnk) | Zero-allocation JSON lexer/tokenizer over raw byte buffers. |
+| [`rle_compression.pnk`](02-algorithms/rle_compression.pnk) | Run-Length Encoding compressor & decompressor (81% ratio) with byte-for-byte lossless check. |
+| [`game_of_life.pnk`](02-algorithms/game_of_life.pnk) | Conway's Game of Life (16×8 toroidal grid, Glider + Blinker, live ASCII rendering via `sys_write_byte`). |
+| [`prime_sieve.pnk`](02-algorithms/prime_sieve.pnk) | Sieve of Eratosthenes counting all 9,592 primes below 100,000. |
+
+---
+
+## 3. Systems, Networking & Bare-Metal (`03-systems/`)
+
+| Example | Size | Description |
 |---|---|---|
-| [**`doom.pnk`**](doom.pnk) | **34.4 KB** | Full 60fps 3D raycasting FPS with double-buffered X11 Pixmap blitting, procedural 16×16 wall textures, distance fog, Z-buffered Imps with AI & fireballs, shotgun, medkits, minimap, and HUD. |
-| [**`breakout.pnk`**](breakout.pnk) | **9.8 KB** | Playable 60fps 2D brick-breaker arcade game over raw X11 Unix socket. |
-| [**`x11_window.pnk`**](x11_window.pnk) | **~5 KB** | Minimal raw X11 window creation and event-handling reference. |
+| [`http_server.pnk`](03-systems/http_server.pnk) | **3.2 KB** | Pure Linux syscall TCP HTTP/1.1 web server (0 `libc`). |
+| [`x11_window.pnk`](03-systems/x11_window.pnk) | **6.9 KB** | Raw X11 protocol GUI window over Unix socket (0 `libX11`). |
+| [`esp32_blink.pnk`](03-systems/esp32_blink.pnk) | **ESP32-C3** | Bare-metal RISC-V RV32IM GPIO LED blink firmware (`./punk --target=esp32c3 03-systems/esp32_blink.pnk blink.bin`). |
+
+---
+
+## 4. 60fps Native X11 Games (`04-games/`)
+
+| Example | Size | Description |
+|---|---|---|
+| [`doom.pnk`](04-games/doom.pnk) | **35 KB** | Full 60fps 3D raycasting FPS with double-buffered X11 Pixmaps, procedural 16×16 wall textures, distance fog, AI Imps, fireballs, shotgun, medkits, minimap & HUD. |
+| [`breakout.pnk`](04-games/breakout.pnk) | **12 KB** | Playable 60fps 2D brick-breaker arcade game over raw X11 Unix socket. |
 
 ```bash
-./punk/punkc punk-examples/doom.pnk /tmp/punk_doom && /tmp/punk_doom "$XAUTHORITY"
-./punk/punkc punk-examples/breakout.pnk /tmp/punk_breakout && /tmp/punk_breakout "$XAUTHORITY"
+./punk/punkc punk-examples/04-games/doom.pnk /tmp/punk_doom && /tmp/punk_doom "$XAUTHORITY"
+./punk/punkc punk-examples/04-games/breakout.pnk /tmp/punk_breakout && /tmp/punk_breakout "$XAUTHORITY"
 ```
-
----
-
-## 3. Systems, Networking, Benchmarks & Bare-Metal
-
-| Example | Description |
-|---|---|
-| [**`http_server.pnk`**](http_server.pnk) | Raw Linux syscall TCP HTTP/1.1 server (0 `libc`). |
-| [**`baremetal.pnk`**](baremetal.pnk) | Minimal zero-OS bare-metal kernel skeleton. |
-| [**`esp32_blink.pnk`**](esp32_blink.pnk) | Hardware GPIO register blinking example targeting ESP32. |
-| [**`bench_fib.pnk`**](bench_fib.pnk) / [**`bench_loop.pnk`**](bench_loop.pnk) | Tight CPU performance benchmarks for comparing against `gcc -O3`. |
-| [**`hello.pnk`**](hello.pnk) | Minimal "Hello, world!" starter (~1.4 KB static ELF64). |
 
 ---
 
 ## Ecosystem
 
 - [**`punk`**](https://github.com/punklang-dev/punk) — Core language, self-hosted compiler & 9-chapter documentation
-- [**`punkOS`**](https://github.com/punklang-dev/punkOS) — Bootable UEFI x86-64 graphical operating system (61 KB)
-- [**`punkWeb`**](https://github.com/punklang-dev/punkWeb) — 100% native zero-dependency web browser (TLS 1.3 + DOM + CSS + Flexbox + SVG + JS)
+- [**`punkOS`**](https://github.com/punklang-dev/punkOS) — Bootable UEFI x86-64 graphical OS (61 KB)
+- [**`punkWeb`**](https://github.com/punklang-dev/punkWeb) — Modern low-RAM web browser (`punkWeb 2.1`) + 100% native 0-dep engine (`punkWeb 1.0`)
 
 ## License
 

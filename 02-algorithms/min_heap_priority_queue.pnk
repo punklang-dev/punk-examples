@@ -1,0 +1,68 @@
+// ============================================================================
+// 02-algorithms/min_heap_priority_queue.pnk
+// Demonstrates:
+//   - Binary Min-Heap backed by a flat VecI64 (O(log n) push & pop)
+//   - Classic heapsort extraction in strictly ascending order
+// Run: ./punk 02-algorithms/min_heap_priority_queue.pnk
+// ============================================================================
+
+fn heap_push(h: &mut VecI64, val: i64) -> void {
+    let mut idx = vec_len(h)
+    vec_push(h, val)
+    // Sift up while smaller than parent
+    while idx > 0 {
+        let parent = (idx - 1) / 2
+        if h[idx] < h[parent] {
+            let tmp = h[idx]
+            h[idx] = h[parent]
+            h[parent] = tmp
+            idx = parent
+        } else {
+            break
+        }
+    }
+}
+
+fn heap_pop(h: &mut VecI64) -> i64 {
+    let top = h[0]
+    let last = vec_pop(h)
+    let n = vec_len(h)
+    if n == 0 { return top }
+    h[0] = last
+    // Sift down
+    let mut idx = 0
+    while true {
+        let left = idx * 2 + 1
+        let right = idx * 2 + 2
+        let mut smallest = idx
+        if left < n && h[left] < h[smallest] { smallest = left }
+        if right < n && h[right] < h[smallest] { smallest = right }
+        if smallest != idx {
+            let tmp = h[idx]
+            h[idx] = h[smallest]
+            h[smallest] = tmp
+            idx = smallest
+        } else {
+            break
+        }
+    }
+    return top
+}
+
+fn main() -> i64 {
+    let mut pq = vec_new()
+    heap_push(&mut pq, 45)
+    heap_push(&mut pq, 12)
+    heap_push(&mut pq, 78)
+    heap_push(&mut pq, 3)
+    heap_push(&mut pq, 29)
+    heap_push(&mut pq, 9)
+    heap_push(&mut pq, 51)
+
+    println("=== Binary Min-Heap Priority Queue ===")
+    println("Popping {} items in ascending priority order:", vec_len(&pq))
+    while vec_len(&pq) > 0 {
+        println("  pop -> {}", heap_pop(&mut pq))
+    }
+    return 0
+}

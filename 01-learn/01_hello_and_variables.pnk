@@ -1,0 +1,43 @@
+// ============================================================================
+// 01-learn/01_hello_and_variables.pnk
+// Lesson 1: Variables, mutability, arithmetic, conditionals, and loops.
+// Run: ./punk 01-learn/01_hello_and_variables.pnk
+// ============================================================================
+
+fn main() -> i64 {
+    // 1. Immutable variables (default) vs mutable variables (`let mut`)
+    let language_year = 2026
+    let mut score = 10
+    score += 25
+    score *= 2
+
+    println("=== Lesson 1: Hello punk! ===")
+    println("Year: {}, Score: {}", language_year, score)
+
+    // 2. Conditionals (`if` / `else if` / `else`)
+    if score >= 70 {
+        println("Rank: S (score >= 70)")
+    } else if score >= 50 {
+        println("Rank: A")
+    } else {
+        println("Rank: B")
+    }
+
+    // 3. `for` loop (0-based range 0..n)
+    let mut sum_even = 0
+    for i in 0..11 {
+        if i % 2 == 0 {
+            sum_even += i
+        }
+    }
+    println("Sum of even numbers 0..10 = {}", sum_even)
+
+    // 4. `while` loop with `break`
+    let mut n = 1
+    while n < 1000 {
+        n *= 2
+        if n > 100 { break }
+    }
+    println("First power of 2 > 100: {}", n)
+    return 0
+}

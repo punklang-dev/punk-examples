@@ -1,0 +1,54 @@
+// ============================================================================
+// 01-learn/02_functions_and_recursion.pnk
+// Lesson 2: Functions, return types, recursion vs iteration.
+// Run: ./punk 01-learn/02_functions_and_recursion.pnk
+// ============================================================================
+
+// Recursive Greatest Common Divisor (Euclid's algorithm)
+fn gcd(a: i64, b: i64) -> i64 {
+    if b == 0 { return a }
+    return gcd(b, a % b)
+}
+
+// Least Common Multiple built on top of gcd
+fn lcm(a: i64, b: i64) -> i64 {
+    return (a / gcd(a, b)) * b
+}
+
+// Fast O(n) iterative Fibonacci
+fn fib_fast(n: i64) -> i64 {
+    if n <= 1 { return n }
+    let mut a = 0
+    let mut b = 1
+    let mut i = 2
+    while i <= n {
+        let next = a + b
+        a = b
+        b = next
+        i += 1
+    }
+    return b
+}
+
+// Fast O(log exp) integer exponentiation by squaring
+fn pow_int(base: i64, exp: i64) -> i64 {
+    let mut result = 1
+    let mut b = base
+    let mut e = exp
+    while e > 0 {
+        if (e & 1) == 1 { result *= b }
+        b *= b
+        e = e >> 1
+    }
+    return result
+}
+
+fn main() -> i64 {
+    println("=== Lesson 2: Functions & Recursion ===")
+    println("gcd(1071, 462) = {}", gcd(1071, 462))
+    println("lcm(21, 6)     = {}", lcm(21, 6))
+    println("fib(20)        = {}", fib_fast(20))
+    println("fib(40)        = {}", fib_fast(40))
+    println("2^16           = {}", pow_int(2, 16))
+    return 0
+}
