@@ -1,0 +1,93 @@
+// ============================================================================
+// examples/dijkstra_shortest_path.pnk
+// Demonstrates:
+//   - Weighted directed graph stored as a flat adjacency matrix (N x N)
+//   - Dijkstra's shortest-path algorithm with parent pointers
+//   - Full path reconstruction from Start (Node 0) to Destination (Node 5)
+// Compile & run: ./punk examples/dijkstra_shortest_path.pnk
+// ============================================================================
+
+fn add_edge(adj: &mut VecI64, n: i64, u: i64, v: i64, weight: i64) -> void {
+    adj[u * n + v] = weight
+}
+
+fn dijkstra(adj: &VecI64, n: i64, src: i64, dist: &mut VecI64, parent: &mut VecI64) -> void {
+    let inf = 1000000000
+    let mut visited = vec_filled(6, 0)
+    for i in 0..n {
+        dist[i] = inf
+        parent[i] = -1
+    }
+    dist[src] = 0
+
+    for _step in 0..n {
+        // Pick unvisited node u with smallest known distance
+        let mut u = -1
+        let mut best = inf
+        for i in 0..n {
+            if visited[i] == 0 && dist[i] < best {
+                best = dist[i]
+                u = i
+            }
+        }
+        if u < 0 { break }
+        visited[u] = 1
+
+        // Relax all outgoing edges u -> v
+        for v in 0..n {
+            let w = adj[u * n + v]
+            if w > 0 && visited[v] == 0 {
+                let cand = dist[u] + w
+                if cand < dist[v] {
+                    dist[v] = cand
+                    parent[v] = u
+                }
+            }
+        }
+    }
+}
+
+fn main() -> i64 {
+    let n = 6
+    let mut adj = vec_filled(36, 0)
+
+    // Network topology:
+    //   0 --(4)--> 1 --(5)--> 3 --(2)--> 5
+    //   0 --(2)--> 2 --(1)--> 1
+    //   2 --(8)--> 3
+    //   2 --(10)-> 4 --(2)--> 5
+    //   3 --(3)--> 4
+    add_edge(&mut adj, n, 0, 1, 4)
+    add_edge(&mut adj, n, 0, 2, 2)
+    add_edge(&mut adj, n, 2, 1, 1)
+    add_edge(&mut adj, n, 1, 3, 5)
+    add_edge(&mut adj, n, 2, 3, 8)
+    add_edge(&mut adj, n, 2, 4, 10)
+    add_edge(&mut adj, n, 3, 4, 3)
+    add_edge(&mut adj, n, 3, 5, 2)
+    add_edge(&mut adj, n, 4, 5, 2)
+
+    let mut dist = vec_filled(6, 0)
+    let mut parent = vec_filled(6, -1)
+    dijkstra(&adj, n, 0, &mut dist, &mut parent)
+
+    println("=== Dijkstra Shortest Path from Node 0 ===")
+    for i in 0..n {
+        println("  Node {} -> min cost = {} (prev = {})", i, dist[i], parent[i])
+    }
+
+    // Reconstruct optimal route 0 -> 5
+    let mut path = vec_new()
+    let mut cur = 5
+    while cur >= 0 {
+        vec_push(&mut path, cur)
+        cur = parent[cur]
+    }
+    println("Optimal route 0 -> 5 (cost {}):", dist[5])
+    let mut k = vec_len(&path) - 1
+    while k >= 0 {
+        println("  hop: Node {}", path[k])
+        k -= 1
+    }
+    return 0
+}

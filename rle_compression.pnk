@@ -1,0 +1,69 @@
+// ============================================================================
+// examples/rle_compression.pnk
+// Demonstrates:
+//   - Byte-level Run-Length Encoding (RLE) compression & decompression
+//   - Working with bytes("...") byte slices and &mut VecI64 output buffers
+//   - Exact lossless round-trip verification (original == decompressed)
+// Compile & run: ./punk examples/rle_compression.pnk
+// ============================================================================
+
+// Encodes runs as pairs [count, byte_value] into `out`
+fn rle_compress(src: &VecI64, out: &mut VecI64) -> void {
+    vec_clear(out)
+    let n = vec_len(src)
+    let mut i = 0
+    while i < n {
+        let val = src[i]
+        let mut run = 1
+        while i + run < n && src[i + run] == val && run < 255 {
+            run += 1
+        }
+        vec_push(out, run)
+        vec_push(out, val)
+        i += run
+    }
+}
+
+// Reconstructs original bytes from [count, byte_value] pairs
+fn rle_decompress(comp: &VecI64, out: &mut VecI64) -> void {
+    vec_clear(out)
+    let n = vec_len(comp)
+    let mut i = 0
+    while i + 1 < n {
+        let count = comp[i]
+        let val = comp[i + 1]
+        for _k in 0..count {
+            vec_push(out, val)
+        }
+        i += 2
+    }
+}
+
+fn buffers_equal(a: &VecI64, b: &VecI64) -> i64 {
+    let na = vec_len(a)
+    if na != vec_len(b) { return 0 }
+    for i in 0..na {
+        if a[i] != b[i] { return 0 }
+    }
+    return 1
+}
+
+fn main() -> i64 {
+    let raw = bytes("AAAAAAAAAAAAABBBBBBBBBCCCCCCCCCCCCDDDDDDDEEEEEEEEEEEE")
+    let mut compressed = vec_new()
+    let mut restored = vec_new()
+
+    rle_compress(&raw, &mut compressed)
+    rle_decompress(&compressed, &mut restored)
+
+    let orig_len = vec_len(&raw)
+    let comp_len = vec_len(&compressed)
+    let saved_pct = ((orig_len - comp_len) * 100) / orig_len
+
+    println("=== RLE Compression & Round-Trip Verification ===")
+    println("Original size:   {} bytes", orig_len)
+    println("Compressed size: {} bytes ({}% smaller)", comp_len, saved_pct)
+    println("Restored size:   {} bytes", vec_len(&restored))
+    println("Lossless match:  {} (1 = exact byte-for-byte match)", buffers_equal(&raw, &restored))
+    return 0
+}

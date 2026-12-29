@@ -1,0 +1,95 @@
+// ============================================================================
+// examples/quicksort_and_bsearch.pnk
+// Demonstrates:
+//   - In-place recursive Quicksort (Lomuto partition) on &mut VecI64
+//   - Iterative Binary Search on &VecI64
+//   - Automated sortedness verification
+// Compile & run: ./punk examples/quicksort_and_bsearch.pnk
+// ============================================================================
+
+fn swap(arr: &mut VecI64, i: i64, j: i64) -> void {
+    let tmp = arr[i]
+    arr[i] = arr[j]
+    arr[j] = tmp
+}
+
+// Partition arr[lo..=hi] around pivot arr[hi], returning the pivot's final index
+fn partition(arr: &mut VecI64, lo: i64, hi: i64) -> i64 {
+    let pivot = arr[hi]
+    let mut store = lo
+    let mut j = lo
+    while j < hi {
+        if arr[j] <= pivot {
+            swap(arr, store, j)
+            store += 1
+        }
+        j += 1
+    }
+    swap(arr, store, hi)
+    return store
+}
+
+fn quicksort(arr: &mut VecI64, lo: i64, hi: i64) -> void {
+    if lo >= hi { return }
+    let p = partition(arr, lo, hi)
+    quicksort(arr, lo, p - 1)
+    quicksort(arr, p + 1, hi)
+}
+
+// Returns the index of `target` in sorted `arr`, or -1 if not found
+fn binary_search(arr: &VecI64, target: i64) -> i64 {
+    let mut lo = 0
+    let mut hi = vec_len(arr) - 1
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2
+        if arr[mid] == target { return mid }
+        if arr[mid] < target { lo = mid + 1 }
+        else { hi = mid - 1 }
+    }
+    return -1
+}
+
+fn is_sorted(arr: &VecI64) -> i64 {
+    let n = vec_len(arr)
+    let mut i = 1
+    while i < n {
+        if arr[i] < arr[i - 1] { return 0 }
+        i += 1
+    }
+    return 1
+}
+
+fn main() -> i64 {
+    // 1. Build an unsorted dataset
+    let mut data = vec_new()
+    vec_push(&mut data, 42)
+    vec_push(&mut data, 7)
+    vec_push(&mut data, 99)
+    vec_push(&mut data, 15)
+    vec_push(&mut data, 3)
+    vec_push(&mut data, 88)
+    vec_push(&mut data, 23)
+    vec_push(&mut data, 56)
+    vec_push(&mut data, 1)
+    vec_push(&mut data, 64)
+
+    let n = vec_len(&data)
+    println("=== Quicksort + Binary Search in native punk ===")
+    println("Elements: {}", n)
+
+    // 2. Sort in place
+    quicksort(&mut data, 0, n - 1)
+    println("Sorted OK (1=yes): {}", is_sorted(&data))
+    for i in 0..n {
+        println("  data[{}] = {}", i, data[i])
+    }
+
+    // 3. Query with Binary Search
+    let idx_42 = binary_search(&data, 42)
+    let idx_99 = binary_search(&data, 99)
+    let idx_50 = binary_search(&data, 50)
+    println("binary_search(42) -> index {}", idx_42)
+    println("binary_search(99) -> index {}", idx_99)
+    println("binary_search(50) -> index {} (-1 = not found)", idx_50)
+    return 0
+}

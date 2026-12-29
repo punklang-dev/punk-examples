@@ -1,0 +1,61 @@
+// ============================================================================
+// examples/task_scheduler_soa.pnk
+// Demonstrates idiomatic punk Structure-of-Arrays (SoA) architecture:
+//   - Zero GC, zero heap-object overhead, cache-linear parallel VecI64 columns
+//   - Priority-based task scheduler with turnaround & waiting time metrics
+// Compile & run: ./punk examples/task_scheduler_soa.pnk
+// ============================================================================
+
+fn add_task(ids: &mut VecI64, prios: &mut VecI64, durs: &mut VecI64, done: &mut VecI64, id: i64, prio: i64, dur: i64) -> void {
+    vec_push(ids, id)
+    vec_push(prios, prio)
+    vec_push(durs, dur)
+    vec_push(done, 0)
+}
+
+// Pick the highest-priority unfinished task (higher number = higher priority)
+fn pick_next_task(prios: &VecI64, done: &VecI64) -> i64 {
+    let n = vec_len(prios)
+    let mut best_idx = -1
+    let mut best_prio = -1
+    for i in 0..n {
+        if done[i] == 0 && prios[i] > best_prio {
+            best_prio = prios[i]
+            best_idx = i
+        }
+    }
+    return best_idx
+}
+
+fn main() -> i64 {
+    // Structure of Arrays: each task is a row across 4 parallel columns
+    let mut task_id   = vec_new()
+    let mut task_prio = vec_new()
+    let mut task_dur  = vec_new()
+    let mut task_done = vec_new()
+
+    add_task(&mut task_id, &mut task_prio, &mut task_dur, &mut task_done, 101, 2, 15) // Background sync
+    add_task(&mut task_id, &mut task_prio, &mut task_dur, &mut task_done, 102, 9,  4) // Hardware IRQ
+    add_task(&mut task_id, &mut task_prio, &mut task_dur, &mut task_done, 103, 5, 10) // Render frame
+    add_task(&mut task_id, &mut task_prio, &mut task_dur, &mut task_done, 104, 8,  6) // Audio mix
+    add_task(&mut task_id, &mut task_prio, &mut task_dur, &mut task_done, 105, 1, 20) // Disk compaction
+
+    let total = vec_len(&task_id)
+    let mut clock = 0
+    let mut total_wait = 0
+
+    println("=== Priority Task Scheduler (SoA, 0 GC) ===")
+    for _step in 0..total {
+        let idx = pick_next_task(&task_prio, &task_done)
+        if idx < 0 { break }
+        let start = clock
+        let finish = clock + task_dur[idx]
+        total_wait += start
+        println("  [t={}..{}] Task #{} (prio={}, dur={}ms)", start, finish, task_id[idx], task_prio[idx], task_dur[idx])
+        clock = finish
+        task_done[idx] = 1
+    }
+
+    println("All {} tasks completed in {}ms (avg wait = {}ms)", total, clock, total_wait / total)
+    return 0
+}

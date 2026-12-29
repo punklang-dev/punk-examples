@@ -1,0 +1,87 @@
+// ============================================================================
+// examples/game_of_life.pnk
+// Demonstrates:
+//   - Conway's Game of Life cellular automaton on a 16x8 toroidal grid
+//   - Double-buffered grid stepping (cur -> next) with zero allocations per step
+//   - Live Glider + Blinker patterns tracked across 10 generations
+// Compile & run: ./punk examples/game_of_life.pnk
+// ============================================================================
+
+fn idx(x: i64, y: i64, w: i64, h: i64) -> i64 {
+    let wx = (x + w) % w
+    let wy = (y + h) % h
+    return wy * w + wx
+}
+
+fn count_neighbors(grid: &VecI64, x: i64, y: i64, w: i64, h: i64) -> i64 {
+    let mut alive = 0
+    let mut dy = -1
+    while dy <= 1 {
+        let mut dx = -1
+        while dx <= 1 {
+            if !(dx == 0 && dy == 0) {
+                alive += grid[idx(x + dx, y + dy, w, h)]
+            }
+            dx += 1
+        }
+        dy += 1
+    }
+    return alive
+}
+
+fn step_life(cur: &VecI64, next: &mut VecI64, w: i64, h: i64) -> i64 {
+    let mut total_alive = 0
+    for y in 0..h {
+        for x in 0..w {
+            let n = count_neighbors(cur, x, y, w, h)
+            let cell = cur[y * w + x]
+            let mut nxt = 0
+            if cell == 1 && (n == 2 || n == 3) { nxt = 1 }
+            if cell == 0 && n == 3 { nxt = 1 }
+            next[y * w + x] = nxt
+            total_alive += nxt
+        }
+    }
+    return total_alive
+}
+
+fn print_grid(grid: &VecI64, w: i64, h: i64) -> void {
+    for y in 0..h {
+        for x in 0..w {
+            if grid[y * w + x] == 1 { sys_write_byte(1, 35) } // '#'
+            else { sys_write_byte(1, 46) }                     // '.'
+        }
+        sys_write_byte(1, 10) // '\n'
+    }
+}
+
+fn main() -> i64 {
+    let w = 16
+    let h = 8
+    let mut cur  = vec_filled(128, 0)
+    let mut next = vec_filled(128, 0)
+
+    // Seed a Glider (moves diagonally every 4 generations)
+    cur[idx(1, 0, w, h)] = 1
+    cur[idx(2, 1, w, h)] = 1
+    cur[idx(0, 2, w, h)] = 1
+    cur[idx(1, 2, w, h)] = 1
+    cur[idx(2, 2, w, h)] = 1
+
+    // Seed a Blinker oscillator (period 2)
+    cur[idx(11, 4, w, h)] = 1
+    cur[idx(12, 4, w, h)] = 1
+    cur[idx(13, 4, w, h)] = 1
+
+    println("=== Conway's Game of Life (16x8 toroidal, 0 libc) ===")
+    println("Generation 0:")
+    print_grid(&cur, w, h)
+
+    for gen in 1..6 {
+        let alive = step_life(&cur, &mut next, w, h)
+        for k in 0..128 { cur[k] = next[k] }
+        println("Generation {} (alive = {}):", gen, alive)
+        print_grid(&cur, w, h)
+    }
+    return 0
+}
