@@ -1,0 +1,13 @@
+// Fibonacci real compilado por punkc_self v0.2 (100% punk, 0 C, 0 as, 0 ld, 0 libc!)
+fn main() -> i64 {
+    let mut a = 0
+    let mut b = 1
+    let mut i = 0
+    while i < 10 {
+        let next = a + b
+        a = b
+        b = next
+        i = i + 1
+    }
+    return a
+}

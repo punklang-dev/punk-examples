@@ -1,0 +1,831 @@
+// punk-DOOM v2: Motor 3D Raycasting FPS con doble buffer Pixmap (CERO parpadeo!),
+// texturas procedurales, Z-buffer, monstruos con IA, bolas de fuego, salud/municion y escopeta pixel-art!
+// 100% punk puro (0 C, 0 Rust, 0 LLVM, 0 libc, 0 libX11)
+//
+// Controles: W/S o Arriba/Abajo (mover) | A/D o Izq/Der (girar) | ESPACIO (disparar) | R (reiniciar) | ESC (salir)
+// Ejecutar:  ./punk examples/doom.pnk /tmp/punk_doom && /tmp/punk_doom "$XAUTHORITY"
+
+fn w_u16(fd: i64, v: i64) -> void {
+    sys_write_byte(fd, v & 255)
+    sys_write_byte(fd, (v >> 8) & 255)
+}
+
+fn w_u32(fd: i64, v: i64) -> void {
+    sys_write_byte(fd, v & 255)
+    sys_write_byte(fd, (v >> 8) & 255)
+    sys_write_byte(fd, (v >> 16) & 255)
+    sys_write_byte(fd, (v >> 24) & 255)
+}
+
+fn r_u16_le(v: &VecI64, off: i64) -> i64 {
+    return vec_get(v, off) | (vec_get(v, off + 1) << 8)
+}
+
+fn r_u32_le(v: &VecI64, off: i64) -> i64 {
+    return vec_get(v, off) | (vec_get(v, off + 1) << 8) | (vec_get(v, off + 2) << 16) | (vec_get(v, off + 3) << 24)
+}
+
+fn r_u16_be(v: &VecI64, off: i64) -> i64 {
+    return (vec_get(v, off) << 8) | vec_get(v, off + 1)
+}
+
+// 256-angle fixed-point sin/cos (scale 1024) via linear interpolation of 64-entry table
+fn sin64(a: i64) -> i64 {
+    let idx = a & 63
+    let q = idx & 15
+    if idx < 16 {
+        if q == 0 { return 0 }    if q == 1 { return 100 }  if q == 2 { return 200 }  if q == 3 { return 297 }
+        if q == 4 { return 392 }  if q == 5 { return 483 }  if q == 6 { return 569 }  if q == 7 { return 650 }
+        if q == 8 { return 724 }  if q == 9 { return 792 }  if q == 10 { return 851 } if q == 11 { return 903 }
+        if q == 12 { return 946 } if q == 13 { return 980 } if q == 14 { return 1004 } return 1019
+    }
+    if idx < 32 {
+        let r = 16 - q
+        if r == 16 { return 1024 }
+        return sin64(r)
+    }
+    return -sin64(idx - 32)
+}
+
+fn sin256(a: i64) -> i64 {
+    let ang = a & 255
+    let i0 = ang >> 2
+    let f = ang & 3
+    let s0 = sin64(i0)
+    if f == 0 { return s0 }
+    let s1 = sin64((i0 + 1) & 63)
+    return s0 + ((s1 - s0) * f) / 4
+}
+
+fn cos256(a: i64) -> i64 {
+    return sin256(a + 64)
+}
+
+// Shade 0x00RRGGBB color by brightness 0..256 (distance fog + N/S vs E/W side lighting)
+fn shade_rgb(col: i64, br: i64) -> i64 {
+    let mut b = br
+    if b < 24 { b = 24 }
+    if b > 256 { b = 256 }
+    let r = (((col >> 16) & 255) * b) >> 8
+    let g = (((col >> 8) & 255) * b) >> 8
+    let bl = ((col & 255) * b) >> 8
+    return (r << 16) | (g << 8) | bl
+}
+
+// Procedural 16x16 wall textures (0x00RRGGBB)
+fn sample_wall(wtype: i64, u: i64, v: i64) -> i64 {
+    let tx = u & 15
+    let ty = v & 15
+    if wtype == 1 {
+        // Hell Brick: crimson masonry with dark mortar & top bevel
+        let mortar_h = (ty == 0 || ty == 8)
+        let mut bx = tx
+        if ty >= 8 { bx = (tx + 8) & 15 }
+        let mortar_v = (bx == 0)
+        if mortar_h || mortar_v { return 2626576 } // #281410 mortar
+        if ty == 1 || ty == 9 { return 14694452 }  // #E03834 highlight
+        let noise = ((tx * 7 + ty * 13) & 3) * 65536
+        return 10498080 + noise                    // #A03020 crimson brick
+    }
+    if wtype == 2 {
+        // UAC Tech Steel: riveted panels + glowing cyan light strip
+        if tx == 0 || tx == 15 || ty == 0 || ty == 15 { return 2502190 } // #262E2E seam
+        if ty == 7 || ty == 8 {
+            if tx >= 3 && tx <= 12 { return 3404528 } // #33F2F0 glowing cyan strip
+        }
+        if (tx == 2 || tx == 13) && (ty == 2 || ty == 13) { return 11188928 } // rivet
+        if ty < 7 { return 6717056 } // #667E80 upper plate
+        return 5268832               // #506560 lower plate
+    }
+    if wtype == 3 {
+        // Toxic Slime Stone: dark moss stone + glowing green acid veins
+        if (tx == 0 || ty == 0) { return 1317908 }
+        if ((tx + ty * 2) & 15) == 5 && ty > 6 { return 4186192 } // #3FE050 glowing acid
+        if ((tx * 3 + ty * 5) & 7) == 0 { return 2376744 }
+        return 3036208 // #2E5430 mossy stone
+    }
+    // Exit Door (wtype == 4): yellow/black hazard stripes
+    if ((tx + ty) & 7) < 4 { return 15777824 } // #F0C020 yellow
+    return 1973790                             // #1E1E1E black
+}
+
+fn fb_rect(fb: &mut VecI64, x0: i64, y0: i64, w: i64, h: i64, col: i64) -> void {
+    let mut y = y0
+    let y1 = y0 + h
+    let mut x1 = x0 + w
+    if x1 > 320 { x1 = 320 }
+    while y < y1 {
+        if y >= 0 && y < 200 {
+            let row = y * 320
+            let mut x = x0
+            if x < 0 { x = 0 }
+            while x < x1 {
+                fb[row + x] = col
+                x += 1
+            }
+        }
+        y += 1
+    }
+}
+
+fn glyph_bits(ch: i64) -> i64 {
+    if ch == 0 { return 31599 } if ch == 1 { return 11415 } if ch == 2 { return 29671 }
+    if ch == 3 { return 29647 } if ch == 4 { return 23497 } if ch == 5 { return 31183 }
+    if ch == 6 { return 31215 } if ch == 7 { return 29257 } if ch == 8 { return 31727 }
+    if ch == 9 { return 31695 }
+    if ch == 68 { return 27502 } // D
+    if ch == 79 { return 31599 } // O
+    if ch == 77 { return 24429 } // M
+    if ch == 72 { return 23533 } // H
+    if ch == 80 { return 31716 } // P
+    if ch == 65 { return 11245 } // A
+    if ch == 75 { return 23277 } // K
+    return 0
+}
+
+fn fb_glyph(fb: &mut VecI64, x: i64, y: i64, ch: i64, col: i64) -> void {
+    let bits = glyph_bits(ch)
+    for r in 0..5 {
+        for c in 0..3 {
+            if ((bits >> ((4 - r) * 3 + (2 - c))) & 1) == 1 {
+                fb_rect(fb, x + c * 2, y + r * 2, 2, 2, col)
+            }
+        }
+    }
+}
+
+fn fb_num3(fb: &mut VecI64, x: i64, y: i64, val: i64, col: i64) -> void {
+    let mut v = val
+    if v < 0 { v = 0 }
+    if v > 999 { v = 999 }
+    if v >= 100 { fb_glyph(fb, x, y, (v / 100) % 10, col) }
+    if v >= 10  { fb_glyph(fb, x + 8, y, (v / 10) % 10, col) }
+    fb_glyph(fb, x + 16, y, v % 10, col)
+}
+
+// Imp pixel-art sprite texel (16x16): returns 0 for transparent!
+fn sample_imp(tx: i64, ty: i64, hit_flash: i64, alive: i64) -> i64 {
+    if alive == 0 {
+        // Defeated corpse lying on floor (ty 12..15)
+        if ty >= 12 && tx >= 2 && tx <= 13 {
+            if (tx + ty) % 3 == 0 { return 8388608 } // dark blood
+            return 5251088                           // dark brown
+        }
+        return 0
+    }
+    let mut col = 0
+    // Horns (ty 0..2)
+    if ty <= 2 && ((tx == 4 || tx == 5) || (tx == 10 || tx == 11)) { col = 14474440 }
+    // Head (ty 2..6, tx 4..11)
+    if ty >= 2 && ty <= 6 && tx >= 4 && tx <= 11 { col = 9715744 } // #944020 imp skin
+    // Glowing red/yellow demon eyes!
+    if ty == 4 && (tx == 6 || tx == 9) { col = 16771840 } // bright yellow
+    // Mouth
+    if ty == 6 && tx >= 6 && tx <= 9 { col = 13631488 }   // crimson
+    // Torso & shoulders (ty 7..12, tx 3..12)
+    if ty >= 7 && ty <= 12 && tx >= 3 && tx <= 12 {
+        col = 8003612
+        if tx >= 5 && tx <= 10 && ty >= 8 && ty <= 11 { col = 10498080 } // chest muscles
+    }
+    // Raised claw arms (ty 6..10, tx 1..2 and 13..14)
+    if ty >= 6 && ty <= 10 && (tx == 1 || tx == 2 || tx == 13 || tx == 14) {
+        col = 9715744
+        if ty == 6 { col = 16750848 } // glowing fireball claw!
+    }
+    // Legs (ty 13..15, tx 4..6 and 9..11)
+    if ty >= 13 && ((tx >= 4 && tx <= 6) || (tx >= 9 && tx <= 11)) { col = 6299672 }
+    if col != 0 && hit_flash > 0 { return 16777215 } // white hit flash!
+    return col
+}
+
+// Fireball sprite texel (8x8)
+fn sample_fireball(tx: i64, ty: i64) -> i64 {
+    let dx = tx - 4
+    let dy = ty - 4
+    let d2 = dx * dx + dy * dy
+    if d2 <= 3 { return 16777152 }  // white-yellow core
+    if d2 <= 8 { return 16753920 }  // orange flame
+    if d2 <= 13 { return 14680064 } // red outer glow
+    return 0
+}
+
+// Draw 3D Z-buffered sprite into 320x164 viewport
+fn draw_sprite_3d(fb: &mut VecI64, zbuf: &VecI64, sx_w: i64, sy_w: i64, px: i64, py: i64, pa: i64, kind: i64, flash: i64, alive: i64) -> void {
+    let dx = sx_w - px
+    let dy = sy_w - py
+    let ca = cos256(pa)
+    let sa = sin256(pa)
+    // Camera-space forward depth (tz) and lateral offset (tx)
+    let tz = (dx * ca + dy * sa) / 1024
+    if tz < 140 { return }
+    let tx = (dy * ca - dx * sa) / 1024
+    let scr_x = 160 + (tx * 220) / tz
+    let mut size = (160 * 1024) / tz
+    if kind == 1 { size = size / 2 } // fireball is smaller
+    if size < 4 { return }
+    if size > 180 { size = 180 }
+
+    let x0 = scr_x - size / 2
+    let x1 = x0 + size
+    let mut y0 = 82 - size / 2
+    if kind == 1 { y0 = 86 - size / 2 }
+    let y1 = y0 + size
+
+    let mut br = 256 - (tz / 26)
+    if br < 48 { br = 48 }
+    if kind == 1 { br = 256 } // fireballs glow full bright!
+
+    let mut x = x0
+    if x < 0 { x = 0 }
+    let mut xe = x1
+    if xe > 320 { xe = 320 }
+    while x < xe {
+        if tz < zbuf[x] {
+            let mut u = ((x - x0) * 16) / size
+            if kind == 1 { u = ((x - x0) * 8) / size }
+            let mut y = y0
+            if y < 0 { y = 0 }
+            let mut ye = y1
+            if ye > 164 { ye = 164 }
+            while y < ye {
+                let mut col = 0
+                if kind == 0 {
+                    let v = ((y - y0) * 16) / size
+                    col = sample_imp(u, v, flash, alive)
+                } else if kind == 1 {
+                    let v = ((y - y0) * 8) / size
+                    col = sample_fireball(u, v)
+                } else {
+                    // Medkit pickup (kind == 2): white box with red cross
+                    let v = ((y - y0) * 16) / size
+                    if v >= 9 && v <= 15 && u >= 4 && u <= 11 {
+                        col = 15132390
+                        if (u == 7 || u == 8) && v >= 10 && v <= 14 { col = 14680064 }
+                        if v == 12 && u >= 5 && u <= 10 { col = 14680064 }
+                    }
+                }
+                if col != 0 {
+                    fb[y * 320 + x] = shade_rgb(col, br)
+                }
+                y += 1
+            }
+        }
+        x += 1
+    }
+}
+
+fn set_row(m: &mut VecI64, row: i64, c0: i64, c1: i64, c2: i64, c3: i64, c4: i64, c5: i64, c6: i64, c7: i64, c8: i64, c9: i64, c10: i64, c11: i64) -> void {
+    let b = row * 12
+    m[b + 0] = c0  m[b + 1] = c1  m[b + 2] = c2  m[b + 3] = c3
+    m[b + 4] = c4  m[b + 5] = c5  m[b + 6] = c6  m[b + 7] = c7
+    m[b + 8] = c8  m[b + 9] = c9  m[b + 10] = c10 m[b + 11] = c11
+}
+
+fn main() -> i64 {
+    let mut auth_name = vec_new()
+    let mut auth_data = vec_new()
+
+    if argc() >= 2 {
+        let mut auth_path = vec_new()
+        argv_read(1, &mut auth_path)
+        let mut raw = vec_new()
+        let rlen = fs_read_vpath(&auth_path, &mut raw)
+        if rlen >= 12 {
+            let mut pos = 2
+            let alen = r_u16_be(&raw, pos)
+            pos = pos + 2 + alen
+            let dlen = r_u16_be(&raw, pos)
+            pos = pos + 2 + dlen
+            let nlen = r_u16_be(&raw, pos)
+            pos = pos + 2
+            for i in 0..nlen { vec_push(&mut auth_name, vec_get(&raw, pos + i)) }
+            pos = pos + nlen
+            let clen = r_u16_be(&raw, pos)
+            pos = pos + 2
+            for i in 0..clen { vec_push(&mut auth_data, vec_get(&raw, pos + i)) }
+        }
+    }
+
+    let fd = x11_connect()
+    if fd < 0 {
+        println("Error conectando a X11 (/tmp/.X11-unix/X0)")
+        return 1
+    }
+
+    let nlen = vec_len(&auth_name)
+    let clen = vec_len(&auth_data)
+    let npad = (4 - (nlen % 4)) % 4
+    let cpad = (4 - (clen % 4)) % 4
+
+    sys_write_byte(fd, 108)
+    sys_write_byte(fd, 0)
+    w_u16(fd, 11)
+    w_u16(fd, 0)
+    w_u16(fd, nlen)
+    w_u16(fd, clen)
+    w_u16(fd, 0)
+    for i in 0..nlen { sys_write_byte(fd, vec_get(&auth_name, i)) }
+    for i in 0..npad { sys_write_byte(fd, 0) }
+    for i in 0..clen { sys_write_byte(fd, vec_get(&auth_data, i)) }
+    for i in 0..cpad { sys_write_byte(fd, 0) }
+
+    let status = sys_read_byte(fd)
+    let b1 = sys_read_byte(fd)
+    let maj = sys_read_byte(fd) | (sys_read_byte(fd) << 8)
+    let min = sys_read_byte(fd) | (sys_read_byte(fd) << 8)
+    let extra_words = sys_read_byte(fd) | (sys_read_byte(fd) << 8)
+    let mut setup = vec_new()
+    for i in 0..(extra_words * 4) { vec_push(&mut setup, sys_read_byte(fd)) }
+
+    if status != 1 {
+        println("X11 auth fallo (pasa \"$XAUTHORITY\" como argumento)")
+        sys_close(fd)
+        return 2
+    }
+
+    let rid_base = r_u32_le(&setup, 4)
+    let vendor_len = r_u16_le(&setup, 16)
+    let num_formats = vec_get(&setup, 21)
+    let scr_off = 32 + ((vendor_len + 3) / 4) * 4 + num_formats * 8
+    let root_win = r_u32_le(&setup, scr_off)
+    let root_vis = r_u32_le(&setup, scr_off + 32)
+    let root_depth = vec_get(&setup, scr_off + 38)
+
+    let wid = rid_base + 1
+    let gc  = rid_base + 2
+    let pix = rid_base + 3
+
+    // CreateWindow 640x400
+    sys_write_byte(fd, 1)
+    sys_write_byte(fd, root_depth)
+    w_u16(fd, 10)
+    w_u32(fd, wid)
+    w_u32(fd, root_win)
+    w_u16(fd, 160)
+    w_u16(fd, 100)
+    w_u16(fd, 640)
+    w_u16(fd, 400)
+    w_u16(fd, 0)
+    w_u16(fd, 1)
+    w_u32(fd, root_vis)
+    w_u32(fd, 2050)
+    w_u32(fd, 0)
+    w_u32(fd, 3)
+
+    // CreateGC
+    sys_write_byte(fd, 55)
+    sys_write_byte(fd, 0)
+    w_u16(fd, 4)
+    w_u32(fd, gc)
+    w_u32(fd, wid)
+    w_u32(fd, 0)
+
+    // CreatePixmap 640x400 (off-screen backbuffer -> ZERO FLICKER!)
+    sys_write_byte(fd, 53)
+    sys_write_byte(fd, root_depth)
+    w_u16(fd, 4)
+    w_u32(fd, pix)
+    w_u32(fd, wid)
+    w_u16(fd, 640)
+    w_u16(fd, 400)
+
+    // MapWindow
+    sys_write_byte(fd, 8)
+    sys_write_byte(fd, 0)
+    w_u16(fd, 2)
+    w_u32(fd, wid)
+
+    // Framebuffer 320x200 (64,000 pixels) + Z-buffer (320 columns)
+    let mut fb = vec_filled(64000, 0)
+    let mut zbuf = vec_filled(320, 999999)
+
+    // Mapa 12x12: 1=Hell Brick, 2=UAC Steel, 3=Acid Stone, 4=Exit Door
+    let mut map = vec_filled(144, 0)
+    set_row(&mut map, 0,  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+    set_row(&mut map, 1,  1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1)
+    set_row(&mut map, 2,  1, 0, 2, 2, 0, 0, 2, 0, 0, 2, 0, 1)
+    set_row(&mut map, 3,  1, 0, 2, 0, 0, 0, 0, 0, 3, 3, 0, 1)
+    set_row(&mut map, 4,  1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 1)
+    set_row(&mut map, 5,  1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1)
+    set_row(&mut map, 6,  1, 3, 3, 0, 1, 0, 0, 2, 2, 0, 0, 1)
+    set_row(&mut map, 7,  1, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1)
+    set_row(&mut map, 8,  1, 0, 0, 0, 0, 3, 0, 0, 0, 1, 0, 1)
+    set_row(&mut map, 9,  1, 0, 0, 0, 0, 3, 0, 0, 0, 1, 0, 1)
+    set_row(&mut map, 10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4)
+    set_row(&mut map, 11, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+
+    // 6 Monstruos (Imps) con IA, salud y bolas de fuego!
+    let n_en = 6
+    let mut ex = vec_filled(6, 0)
+    let mut ey = vec_filled(6, 0)
+    let mut ehp = vec_filled(6, 100)
+    let mut ecd = vec_filled(6, 40)
+    let mut efl = vec_filled(6, 0)
+    ex[0] = 5632  ey[0] = 3584
+    ex[1] = 9728  ey[1] = 1536
+    ex[2] = 10752 ey[2] = 5632
+    ex[3] = 2560  ey[3] = 8704
+    ex[4] = 7680  ey[4] = 10752
+    ex[5] = 8704  ey[5] = 7680
+
+    // 4 Bolas de fuego enemigas simultáneas
+    let n_fb = 4
+    let mut fx = vec_filled(4, 0)
+    let mut fy = vec_filled(4, 0)
+    let mut fvx = vec_filled(4, 0)
+    let mut fvy = vec_filled(4, 0)
+    let mut fact = vec_filled(4, 0)
+
+    // 2 Botiquines (+30 HP)
+    let mut mk_x = vec_filled(2, 0)
+    let mut mk_y = vec_filled(2, 0)
+    let mut mk_on = vec_filled(2, 1)
+    mk_x[0] = 1536 mk_y[0] = 7680
+    mk_x[1] = 9728 mk_y[1] = 4608
+
+    // Estado del jugador
+    let mut px = 1536
+    let mut py = 1536
+    let mut pa = 24
+    let mut hp = 100
+    let mut ammo = 40
+    let mut kills = 0
+    let mut shoot_cd = 0
+    let mut pain_flash = 0
+    let mut walk_bob = 0
+
+    let mut k_up = 0
+    let mut k_dn = 0
+    let mut k_lt = 0
+    let mut k_rt = 0
+    let mut k_fire = 0
+
+    let mut running = 1
+    let mut frames = 0
+    let auto_test = argc() >= 3
+
+    println("=== punk-DOOM v2 (320x200->640x400 TrueColor, 0 parpadeo, 0 libc!) ===")
+    println("Controles: W/S o Arriba/Abajo | A/D o Izq/Der | ESPACIO disparar | ESC salir")
+
+    while running == 1 {
+        // 1. Eventos de teclado X11 sin bloqueo
+        while fd_poll_read(fd) > 0 {
+            let ev = sys_read_byte(fd) & 127
+            let kc = sys_read_byte(fd)
+            for sk in 0..30 { let ig = sys_read_byte(fd) }
+            if ev == 2 {
+                if kc == 9 { running = 0 }
+                if kc == 25 || kc == 111 { k_up = 1 }
+                if kc == 39 || kc == 116 { k_dn = 1 }
+                if kc == 38 || kc == 113 { k_lt = 1 }
+                if kc == 40 || kc == 114 { k_rt = 1 }
+                if kc == 65 { k_fire = 1 }
+            } else if ev == 3 {
+                if kc == 25 || kc == 111 { k_up = 0 }
+                if kc == 39 || kc == 116 { k_dn = 0 }
+                if kc == 38 || kc == 113 { k_lt = 0 }
+                if kc == 40 || kc == 114 { k_rt = 0 }
+                if kc == 65 { k_fire = 0 }
+            }
+        }
+
+        // 2. Movimiento del jugador + colisión con margen
+        if hp > 0 {
+            if k_lt == 1 { pa = (pa - 3) & 255 }
+            if k_rt == 1 { pa = (pa + 3) & 255 }
+            let dx = cos256(pa) / 10
+            let dy = sin256(pa) / 10
+            let mut moved = 0
+            if k_up == 1 {
+                let nx = px + dx
+                let ny = py + dy
+                if map[(py / 1024) * 12 + ((nx + 200) / 1024)] == 0 && map[(py / 1024) * 12 + ((nx - 200) / 1024)] == 0 { px = nx moved = 1 }
+                if map[((ny + 200) / 1024) * 12 + (px / 1024)] == 0 && map[((ny - 200) / 1024) * 12 + (px / 1024)] == 0 { py = ny moved = 1 }
+            }
+            if k_dn == 1 {
+                let nx = px - dx
+                let ny = py - dy
+                if map[(py / 1024) * 12 + ((nx + 200) / 1024)] == 0 && map[(py / 1024) * 12 + ((nx - 200) / 1024)] == 0 { px = nx moved = 1 }
+                if map[((ny + 200) / 1024) * 12 + (px / 1024)] == 0 && map[((ny - 200) / 1024) * 12 + (px / 1024)] == 0 { py = ny moved = 1 }
+            }
+            if moved == 1 { walk_bob += 1 }
+        }
+
+        // Pickups de botiquines
+        for mi in 0..2 {
+            if mk_on[mi] == 1 && hp < 100 {
+                if abs(px - mk_x[mi]) < 420 && abs(py - mk_y[mi]) < 420 {
+                    mk_on[mi] = 0
+                    hp += 30
+                    if hp > 100 { hp = 100 }
+                }
+            }
+        }
+
+        // 3. Disparo escopeta DOOM (hitscan 3D contra el monstruo más cercano en mira)
+        if shoot_cd > 0 { shoot_cd -= 1 }
+        if pain_flash > 0 { pain_flash -= 1 }
+        if hp > 0 && k_fire == 1 && shoot_cd == 0 && ammo > 0 {
+            shoot_cd = 10
+            ammo -= 1
+            let ca = cos256(pa)
+            let sa = sin256(pa)
+            let mut best_i = -1
+            let mut best_d = 999999
+            for ei in 0..n_en {
+                if ehp[ei] > 0 {
+                    let edx = ex[ei] - px
+                    let edy = ey[ei] - py
+                    let tz = (edx * ca + edy * sa) / 1024
+                    let tx = (edy * ca - edx * sa) / 1024
+                    if tz > 100 && tz < best_d && abs(tx) < (tz / 4 + 180) {
+                        // Comprobar que no hay pared delante
+                        let mut blocked = 0
+                        let mut stp = 1
+                        while stp < 12 {
+                            let cx = px + (edx * stp) / 12
+                            let cy = py + (edy * stp) / 12
+                            if map[(cy / 1024) * 12 + (cx / 1024)] != 0 { blocked = 1 break }
+                            stp += 1
+                        }
+                        if blocked == 0 {
+                            best_d = tz
+                            best_i = ei
+                        }
+                    }
+                }
+            }
+            if best_i >= 0 {
+                ehp[best_i] = ehp[best_i] - 35
+                efl[best_i] = 5
+                if ehp[best_i] <= 0 {
+                    ehp[best_i] = 0
+                    kills += 1
+                    ammo += 4
+                }
+            }
+        }
+
+        // 4. IA de Monstruos: persiguen al jugador y lanzan bolas de fuego!
+        for ei in 0..n_en {
+            if efl[ei] > 0 { efl[ei] = efl[ei] - 1 }
+            if ehp[ei] > 0 && hp > 0 {
+                let edx = px - ex[ei]
+                let edy = py - ey[ei]
+                let ad = abs(edx) + abs(edy)
+                if ad > 700 && ad < 7500 {
+                    let mut stepx = 0
+                    let mut stepy = 0
+                    if edx > 0 { stepx = 18 } else if edx < 0 { stepx = -18 }
+                    if edy > 0 { stepy = 18 } else if edy < 0 { stepy = -18 }
+                    let nex = ex[ei] + stepx
+                    let ney = ey[ei] + stepy
+                    if map[(ey[ei] / 1024) * 12 + (nex / 1024)] == 0 { ex[ei] = nex }
+                    if map[(ney / 1024) * 12 + (ex[ei] / 1024)] == 0 { ey[ei] = ney }
+                }
+                if ecd[ei] > 0 {
+                    ecd[ei] = ecd[ei] - 1
+                } else if ad < 6500 {
+                    // Lanzar bola de fuego hacia el jugador
+                    ecd[ei] = 55 + (ei * 11)
+                    let mut slot = -1
+                    for fi in 0..n_fb { if fact[fi] == 0 { slot = fi } }
+                    if slot >= 0 && ad > 100 {
+                        fact[slot] = 1
+                        fx[slot] = ex[ei]
+                        fy[slot] = ey[ei]
+                        fvx[slot] = (edx * 68) / ad
+                        fvy[slot] = (edy * 68) / ad
+                    }
+                }
+            }
+        }
+
+        // 5. Mover bolas de fuego + daño al jugador
+        for fi in 0..n_fb {
+            if fact[fi] == 1 {
+                fx[fi] = fx[fi] + fvx[fi]
+                fy[fi] = fy[fi] + fvy[fi]
+                let fmx = fx[fi] / 1024
+                let fmy = fy[fi] / 1024
+                if fmx < 0 || fmx >= 12 || fmy < 0 || fmy >= 12 || map[fmy * 12 + fmx] != 0 {
+                    fact[fi] = 0
+                } else if abs(fx[fi] - px) < 280 && abs(fy[fi] - py) < 280 {
+                    fact[fi] = 0
+                    hp -= 12
+                    if hp < 0 { hp = 0 }
+                    pain_flash = 6
+                }
+            }
+        }
+
+        // 6. Techo y suelo con gradiente de perspectiva (320x164)
+        for y in 0..82 {
+            let c_br = 20 + (82 - y) / 2
+            let ccol = ((c_br + 12) << 16) | (c_br << 8) | (c_br + 18)
+            let row = y * 320
+            for x in 0..320 { fb[row + x] = ccol }
+        }
+        for y in 82..164 {
+            let f_br = 18 + (y - 82)
+            let fcol = (f_br << 16) | (f_br << 8) | f_br
+            let row = y * 320
+            for x in 0..320 { fb[row + x] = fcol }
+        }
+
+        // 7. Raycaster 3D texturizado (160 columnas x 2px = 320px nitidos + Z-buffer exacto!)
+        let ca0 = cos256(pa)
+        let sa0 = sin256(pa)
+        for col2 in 0..160 {
+            // Plano de cámara (sin distorsión ojo de pez!)
+            let cam_x = (col2 - 80) * 11
+            let rdx = ca0 - (sa0 * cam_x) / 1024
+            let rdy = sa0 + (ca0 * cam_x) / 1024
+
+            let mut rx = px
+            let mut ry = py
+            let step_x = rdx / 24
+            let step_y = rdy / 24
+            let mut dist = 1
+            let mut hit = 0
+            let mut side = 0
+            let mut prev_mx = px / 1024
+
+            while dist < 170 {
+                rx += step_x
+                ry += step_y
+                let mx = rx / 1024
+                let my = ry / 1024
+                if mx < 0 || mx >= 12 || my < 0 || my >= 12 { hit = 1 break }
+                let cell = map[my * 12 + mx]
+                if cell != 0 {
+                    hit = cell
+                    if mx != prev_mx { side = 1 }
+                    break
+                }
+                prev_mx = mx
+                dist += 1
+            }
+
+            let perp_dist = dist * 42
+            let x_l = col2 * 2
+            zbuf[x_l] = perp_dist
+            zbuf[x_l + 1] = perp_dist
+
+            let mut wh = (164 * 1024) / perp_dist
+            let raw_wh = wh
+            if raw_wh < 1 { wh = 1 }
+            let top = 82 - (raw_wh / 2)
+            let mut y0 = top
+            if y0 < 0 { y0 = 0 }
+            let mut y1 = top + raw_wh
+            if y1 > 164 { y1 = 164 }
+
+            let mut tex_u = (rx & 1023) >> 6
+            if side == 1 { tex_u = (ry & 1023) >> 6 }
+
+            let mut br = 256 - (perp_dist / 24)
+            if side == 1 { br = (br * 185) >> 8 } // sombreado lateral 3D!
+
+            let mut y = y0
+            while y < y1 {
+                let tex_v = ((y - top) * 16) / raw_wh
+                let col = shade_rgb(sample_wall(hit, tex_u, tex_v), br)
+                let idx = y * 320 + x_l
+                fb[idx] = col
+                fb[idx + 1] = col
+                y += 1
+            }
+        }
+
+        // 8. Sprites 3D Z-buffered: Botiquines, Monstruos (Imps) y Bolas de fuego!
+        for mi in 0..2 {
+            if mk_on[mi] == 1 {
+                draw_sprite_3d(&mut fb, &zbuf, mk_x[mi], mk_y[mi], px, py, pa, 2, 0, 1)
+            }
+        }
+        for ei in 0..n_en {
+            let al = ehp[ei] > 0
+            draw_sprite_3d(&mut fb, &zbuf, ex[ei], ey[ei], px, py, pa, 0, efl[ei], al)
+        }
+        for fi in 0..n_fb {
+            if fact[fi] == 1 {
+                draw_sprite_3d(&mut fb, &zbuf, fx[fi], fy[fi], px, py, pa, 1, 0, 1)
+            }
+        }
+
+        // 9. Mira central + Escopeta DOOM pixel-art con retroceso y fogonazo!
+        fb_rect(&mut fb, 157, 82, 7, 1, 16777215)
+        fb_rect(&mut fb, 160, 79, 1, 7, 16777215)
+        let mut bob_y = (sin256(walk_bob * 16) * 3) / 1024
+        let mut rec = 0
+        if shoot_cd > 5 {
+            rec = 9
+            fb_rect(&mut fb, 144, 96, 32, 22, 16771840)  // yellow flash
+            fb_rect(&mut fb, 150, 102, 20, 14, 16734208) // orange core
+        }
+        let gy = 114 + rec + bob_y
+        // Doble cañón metálico + brillo + culata de madera
+        fb_rect(&mut fb, 150, gy, 8, 50 - rec, 6316128)
+        fb_rect(&mut fb, 152, gy, 2, 50 - rec, 10526880)
+        fb_rect(&mut fb, 162, gy, 8, 50 - rec, 6316128)
+        fb_rect(&mut fb, 164, gy, 2, 50 - rec, 10526880)
+        fb_rect(&mut fb, 146, gy + 24, 28, 28 - rec, 4210752)
+        fb_rect(&mut fb, 142, gy + 36, 36, 18 - rec, 5911840) // wood grip
+
+        // 10. Pain-flash rojo si te alcanza una bola de fuego (o pantalla roja si HP == 0)
+        if pain_flash > 0 || hp == 0 {
+            for py_f in 0..164 {
+                let row = py_f * 320
+                let mut px_f = 0
+                while px_f < 320 {
+                    let c = fb[row + px_f]
+                    let r = min(255, ((c >> 16) & 255) + 95)
+                    let g = ((c >> 8) & 255) / 2
+                    let b = (c & 255) / 2
+                    fb[row + px_f] = (r << 16) | (g << 8) | b
+                    px_f += 1
+                }
+            }
+        }
+
+        // 11. Minimapa 2D arriba a la izquierda (3x3 px por celda)
+        fb_rect(&mut fb, 4, 4, 38, 38, 1052688)
+        for my in 0..12 {
+            for mx in 0..12 {
+                let c = map[my * 12 + mx]
+                if c != 0 { fb_rect(&mut fb, 5 + mx * 3, 5 + my * 3, 3, 3, 7368816) }
+            }
+        }
+        for ei in 0..n_en {
+            if ehp[ei] > 0 { fb_rect(&mut fb, 5 + (ex[ei] / 1024) * 3, 5 + (ey[ei] / 1024) * 3, 3, 3, 16724736) }
+        }
+        fb_rect(&mut fb, 5 + (px / 1024) * 3, 5 + (py / 1024) * 3, 3, 3, 16771840)
+
+        // 12. Barra HUD piedra estilo DOOM (y = 164..199)
+        fb_rect(&mut fb, 0, 164, 320, 36, 3684408)
+        fb_rect(&mut fb, 0, 164, 320, 2, 7368816)
+        fb_rect(&mut fb, 4, 168, 72, 28, 2105376)
+        fb_rect(&mut fb, 82, 168, 66, 28, 2105376)
+        fb_rect(&mut fb, 152, 168, 32, 28, 1315860) // Doomguy portrait box
+        fb_rect(&mut fb, 190, 168, 62, 28, 2105376)
+        fb_rect(&mut fb, 258, 168, 58, 28, 2105376)
+
+        // AMMO | HP | DOOMGUY FACE | KILLS | DOOM
+        fb_glyph(&mut fb, 10, 171, 65, 11579568) // A
+        fb_num3(&mut fb, 26, 178, ammo, 16766720)
+        fb_glyph(&mut fb, 88, 171, 72, 11579568) // H
+        fb_glyph(&mut fb, 96, 171, 80, 11579568) // P
+        let mut hp_col = 5171110
+        if hp < 40 { hp_col = 16729156 }
+        fb_num3(&mut fb, 106, 178, hp, hp_col)
+
+        // Retrato Doomguy pixel-art
+        fb_rect(&mut fb, 160, 172, 16, 18, 14594420) // cara
+        fb_rect(&mut fb, 160, 171, 16, 4, 5255456)   // pelo
+        fb_rect(&mut fb, 163, 178, 3, 2, 1118481)    // ojo izq
+        fb_rect(&mut fb, 170, 178, 3, 2, 1118481)    // ojo der
+        if pain_flash > 0 { fb_rect(&mut fb, 164, 184, 8, 4, 13631488) }
+        else { fb_rect(&mut fb, 165, 185, 6, 2, 6299672) }
+
+        fb_glyph(&mut fb, 196, 171, 75, 11579568) // K
+        fb_num3(&mut fb, 212, 178, kills, 16734208)
+
+        fb_glyph(&mut fb, 264, 177, 68, 14680064) // D
+        fb_glyph(&mut fb, 274, 177, 79, 14680064) // O
+        fb_glyph(&mut fb, 284, 177, 79, 14680064) // O
+        fb_glyph(&mut fb, 294, 177, 77, 14680064) // M
+
+        // 13. Blit atomico 320x200 -> Pixmap 640x400 + CopyArea -> Window (CERO PARPADEO!)
+        x11_blit_2x(fd, pix, gc, &fb)
+        // CopyArea (opcode 62, 7 words = 28 bytes): pix -> wid
+        sys_write_byte(fd, 62)
+        sys_write_byte(fd, 0)
+        w_u16(fd, 7)
+        w_u32(fd, pix)
+        w_u32(fd, wid)
+        w_u32(fd, gc)
+        w_u16(fd, 0)
+        w_u16(fd, 0)
+        w_u16(fd, 0)
+        w_u16(fd, 0)
+        w_u16(fd, 640)
+        w_u16(fd, 400)
+
+        sleep_ms(16)
+        frames += 1
+        if auto_test {
+            if frames == 8 { k_up = 1 } else { k_up = 0 }
+            if frames == 15 { k_fire = 1 } else { k_fire = 0 }
+            if frames >= 30 { running = 0 }
+        }
+    }
+
+    // FreePixmap (54), DestroyWindow (4), close
+    sys_write_byte(fd, 54) sys_write_byte(fd, 0) w_u16(fd, 2) w_u32(fd, pix)
+    sys_write_byte(fd, 4)  sys_write_byte(fd, 0) w_u16(fd, 2) w_u32(fd, wid)
+    sys_close(fd)
+
+    println("punk-DOOM v2 finalizado! Kills={}/{} | HP={} | Ammo={} | Frames={}", kills, n_en, hp, ammo, frames)
+    return 0
+}

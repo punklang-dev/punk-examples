@@ -1,0 +1,11 @@
+// punk: Hola mundo ultra sencillo (sin fn main, sin tipos, 100% self-hosted x86-64)
+let nombre = 42
+let doble = nombre * 2
+println("Hola desde punk nativo x86-64!")
+println("42 * 2 = {}", doble)
+
+let mut suma = 0
+for i in 1..11 {
+    suma += i
+}
+println("Suma del 1 al 10 = {}", suma)

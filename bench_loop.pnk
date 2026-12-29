@@ -1,0 +1,12 @@
+// Benchmark general de bucles intensivos en punk 100% self-hosted
+// (sin recursión, sin atajos — puro cómputo en bucle!)
+fn main() -> i64 {
+    let mut i = 0
+    let mut acc = 0
+    while i < 100000000 {
+        acc = acc + i * 2
+        i = i + 1
+    }
+    println("acc = {}", acc)
+    return 0
+}

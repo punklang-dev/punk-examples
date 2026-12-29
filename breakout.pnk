@@ -1,0 +1,340 @@
+// punk Breakout: juego 2D nativo Linux X11 en 100% punk puro (0 libc, 0 libX11, ~8 KB!)
+// Controles: A / D o Flecha Izquierda / Derecha para mover la pala | ESC para salir
+// Ejecutar:  ./punk examples/breakout.pnk /tmp/punk_breakout && /tmp/punk_breakout "$XAUTHORITY"
+
+fn w_u16(fd: i64, v: i64) -> void {
+    sys_write_byte(fd, v & 255)
+    sys_write_byte(fd, (v >> 8) & 255)
+}
+
+fn w_u32(fd: i64, v: i64) -> void {
+    sys_write_byte(fd, v & 255)
+    sys_write_byte(fd, (v >> 8) & 255)
+    sys_write_byte(fd, (v >> 16) & 255)
+    sys_write_byte(fd, (v >> 24) & 255)
+}
+
+fn r_u16_le(v: &VecI64, off: i64) -> i64 {
+    return vec_get(v, off) | (vec_get(v, off + 1) << 8)
+}
+
+fn r_u32_le(v: &VecI64, off: i64) -> i64 {
+    return vec_get(v, off) | (vec_get(v, off + 1) << 8) | (vec_get(v, off + 2) << 16) | (vec_get(v, off + 3) << 24)
+}
+
+fn r_u16_be(v: &VecI64, off: i64) -> i64 {
+    return (vec_get(v, off) << 8) | vec_get(v, off + 1)
+}
+
+fn create_gc(fd: i64, gcid: i64, wid: i64, color: i64) -> void {
+    sys_write_byte(fd, 55) // CreateGC
+    sys_write_byte(fd, 0)
+    w_u16(fd, 5)
+    w_u32(fd, gcid)
+    w_u32(fd, wid)
+    w_u32(fd, 4)           // GCForeground
+    w_u32(fd, color)
+}
+
+fn draw_rect(fd: i64, wid: i64, gcid: i64, x: i64, y: i64, w: i64, h: i64) -> void {
+    sys_write_byte(fd, 70) // PolyFillRectangle
+    sys_write_byte(fd, 0)
+    w_u16(fd, 5)
+    w_u32(fd, wid)
+    w_u32(fd, gcid)
+    w_u16(fd, x)
+    w_u16(fd, y)
+    w_u16(fd, w)
+    w_u16(fd, h)
+}
+
+// Renderizador de fuente bitmap 3x5 escalada (2x2 px por bit) para marcador y titulo!
+fn glyph_bits(ch: i64) -> i64 {
+    // 15 bits (5 filas x 3 cols): fila 0 en bits 12..14, fila 4 en bits 0..2
+    if ch == 0 { return 31599 } // 111 101 101 101 111
+    if ch == 1 { return 11415 } // 010 110 010 010 111
+    if ch == 2 { return 29671 } // 111 001 111 100 111
+    if ch == 3 { return 29647 } // 111 001 111 001 111
+    if ch == 4 { return 23497 } // 101 101 111 001 001
+    if ch == 5 { return 31183 } // 111 100 111 001 111
+    if ch == 6 { return 31215 } // 111 100 111 101 111
+    if ch == 7 { return 29257 } // 111 001 001 001 001
+    if ch == 8 { return 31727 } // 111 101 111 101 111
+    if ch == 9 { return 31695 } // 111 101 111 001 111
+    if ch == 83 { return 31183 } // 'S'
+    if ch == 77 { return 24429 } // 'M' (101 111 111 101 101)
+    if ch == 80 { return 31716 } // 'P' (111 101 111 100 100)
+    if ch == 76 { return 18727 } // 'L' (100 100 100 100 111)
+    return 0
+}
+
+fn draw_glyph(fd: i64, wid: i64, gc: i64, x: i64, y: i64, ch: i64) -> void {
+    let bits = glyph_bits(ch)
+    for row in 0..5 {
+        for col in 0..3 {
+            let bit = (bits >> ((4 - row) * 3 + (2 - col))) & 1
+            if bit == 1 {
+                draw_rect(fd, wid, gc, x + col * 3, y + row * 3, 3, 3)
+            }
+        }
+    }
+}
+
+fn draw_score(fd: i64, wid: i64, gc: i64, x: i64, y: i64, sc: i64) -> void {
+    draw_glyph(fd, wid, gc, x,      y, (sc / 1000) % 10)
+    draw_glyph(fd, wid, gc, x + 13, y, (sc / 100) % 10)
+    draw_glyph(fd, wid, gc, x + 26, y, (sc / 10) % 10)
+    draw_glyph(fd, wid, gc, x + 39, y, sc % 10)
+}
+
+fn main() -> i64 {
+    let mut auth_name = vec_new()
+    let mut auth_data = vec_new()
+
+    if argc() >= 2 {
+        let mut auth_path = vec_new()
+        argv_read(1, &mut auth_path)
+        let mut raw = vec_new()
+        let rlen = fs_read_vpath(&auth_path, &mut raw)
+        if rlen >= 12 {
+            let mut pos = 2
+            let alen = r_u16_be(&raw, pos)
+            pos = pos + 2 + alen
+            let dlen = r_u16_be(&raw, pos)
+            pos = pos + 2 + dlen
+            let nlen = r_u16_be(&raw, pos)
+            pos = pos + 2
+            for i in 0..nlen { vec_push(&mut auth_name, vec_get(&raw, pos + i)) }
+            pos = pos + nlen
+            let clen = r_u16_be(&raw, pos)
+            pos = pos + 2
+            for i in 0..clen { vec_push(&mut auth_data, vec_get(&raw, pos + i)) }
+        }
+    }
+
+    let fd = x11_connect()
+    if fd < 0 {
+        println("Error conectando a X11 (/tmp/.X11-unix/X0)")
+        return 1
+    }
+
+    let nlen = vec_len(&auth_name)
+    let clen = vec_len(&auth_data)
+    let npad = (4 - (nlen % 4)) % 4
+    let cpad = (4 - (clen % 4)) % 4
+
+    // X11 ClientInit
+    sys_write_byte(fd, 108)
+    sys_write_byte(fd, 0)
+    w_u16(fd, 11)
+    w_u16(fd, 0)
+    w_u16(fd, nlen)
+    w_u16(fd, clen)
+    w_u16(fd, 0)
+    for i in 0..nlen { sys_write_byte(fd, vec_get(&auth_name, i)) }
+    for i in 0..npad { sys_write_byte(fd, 0) }
+    for i in 0..clen { sys_write_byte(fd, vec_get(&auth_data, i)) }
+    for i in 0..cpad { sys_write_byte(fd, 0) }
+
+    let status = sys_read_byte(fd)
+    let b1 = sys_read_byte(fd)
+    let maj = sys_read_byte(fd) | (sys_read_byte(fd) << 8)
+    let min = sys_read_byte(fd) | (sys_read_byte(fd) << 8)
+    let extra_words = sys_read_byte(fd) | (sys_read_byte(fd) << 8)
+    let mut setup = vec_new()
+    for i in 0..(extra_words * 4) { vec_push(&mut setup, sys_read_byte(fd)) }
+
+    if status != 1 {
+        println("X11 auth fallo (pasa \"$XAUTHORITY\" como argumento)")
+        sys_close(fd)
+        return 2
+    }
+
+    let rid_base = r_u32_le(&setup, 4)
+    let vendor_len = r_u16_le(&setup, 16)
+    let num_formats = vec_get(&setup, 21)
+    let scr_off = 32 + ((vendor_len + 3) / 4) * 4 + num_formats * 8
+    let root_win = r_u32_le(&setup, scr_off)
+    let root_vis = r_u32_le(&setup, scr_off + 32)
+    let root_depth = vec_get(&setup, scr_off + 38)
+
+    let wid = rid_base + 1
+    let gc_paddle = rid_base + 2
+    let gc_ball = rid_base + 3
+    let gc_row0 = rid_base + 4
+    let gc_row1 = rid_base + 5
+    let gc_row2 = rid_base + 6
+
+    // CreateWindow 640x480 con CWBackPixel (2) | CWEventMask (2048) = 2050 (10 words)
+    sys_write_byte(fd, 1)
+    sys_write_byte(fd, root_depth)
+    w_u16(fd, 10)
+    w_u32(fd, wid)
+    w_u32(fd, root_win)
+    w_u16(fd, 200)     // x
+    w_u16(fd, 120)     // y
+    w_u16(fd, 640)     // width
+    w_u16(fd, 480)     // height
+    w_u16(fd, 0)       // border
+    w_u16(fd, 1)       // InputOutput
+    w_u32(fd, root_vis)
+    w_u32(fd, 2050)    // CWBackPixel | CWEventMask
+    w_u32(fd, 1185312) // fondo #121620
+    w_u32(fd, 3)       // KeyPressMask (1) | KeyReleaseMask (2)
+
+    create_gc(fd, gc_paddle, wid, 5025791)  // #4CAFFF azul brillante
+    create_gc(fd, gc_ball,   wid, 16777215) // #FFFFFF blanco
+    create_gc(fd, gc_row0,   wid, 16739179) // #FF6B6B coral
+    create_gc(fd, gc_row1,   wid, 16766720) // #FFD700 dorado
+    create_gc(fd, gc_row2,   wid, 5171110)  // #4EE7A6 menta
+
+    // MapWindow
+    sys_write_byte(fd, 8)
+    sys_write_byte(fd, 0)
+    w_u16(fd, 2)
+    w_u32(fd, wid)
+
+    // Estado del juego (3 filas x 8 columnas = 24 ladrillos)
+    let mut bricks = vec_filled(24, 1)
+    let mut bricks_left = 24
+    let mut score = 0
+    let mut lives = 3
+
+    let mut px = 270
+    let pw = 100
+    let py = 440
+    let mut left_held = 0
+    let mut right_held = 0
+
+    let mut bx = 314
+    let mut by = 320
+    let mut vx = 4
+    let mut vy = -4
+    let bsz = 12
+
+    let mut running = 1
+    let mut frames = 0
+    // Modo auto-test opcional si pasas argumento 2 ("test"): corre 30 frames y sale limpio
+    let auto_test = argc() >= 3
+
+    println("=== punk Breakout (100% punk puro, 0 libc, 60fps) ===")
+    println("Controles: A / D o Flechas Izq/Der | ESC para salir")
+
+    while running == 1 {
+        // Leer todos los eventos X11 pendientes sin bloquear
+        while fd_poll_read(fd) > 0 {
+            let ev_type = sys_read_byte(fd) & 127
+            let keycode = sys_read_byte(fd)
+            for k in 0..30 { let skip = sys_read_byte(fd) }
+            if ev_type == 2 { // KeyPress
+                if keycode == 9 { running = 0 }                      // ESC
+                if keycode == 38 || keycode == 113 { left_held = 1 } // A / Left
+                if keycode == 40 || keycode == 114 { right_held = 1 }// D / Right
+            } else if ev_type == 3 { // KeyRelease
+                if keycode == 38 || keycode == 113 { left_held = 0 }
+                if keycode == 40 || keycode == 114 { right_held = 0 }
+            }
+        }
+
+        // Mover pala
+        if left_held == 1 { px -= 8 }
+        if right_held == 1 { px += 8 }
+        if px < 8 { px = 8 }
+        if px + pw > 632 { px = 632 - pw }
+
+        // Mover bola
+        bx += vx
+        by += vy
+        if bx <= 4 { bx = 4 vx = -vx }
+        if bx + bsz >= 636 { bx = 636 - bsz vx = -vx }
+        if by <= 4 { by = 4 vy = -vy }
+
+        // Rebote con la pala
+        if vy > 0 && by + bsz >= py && by <= py + 14 && bx + bsz >= px && bx <= px + pw {
+            by = py - bsz
+            vy = -vy
+            let hit = (bx + bsz / 2) - (px + pw / 2)
+            vx = hit / 10
+            if vx == 0 { vx = 2 }
+        }
+
+        // Colision con ladrillos (8 cols x 3 rows, 72x22 px)
+        for row in 0..3 {
+            for col in 0..8 {
+                let idx = row * 8 + col
+                if bricks[idx] == 1 {
+                    let rx = 20 + col * 76
+                    let ry = 44 + row * 30
+                    if bx + bsz >= rx && bx <= rx + 68 && by + bsz >= ry && by <= ry + 22 {
+                        bricks[idx] = 0
+                        bricks_left -= 1
+                        score += 100
+                        vy = -vy
+                        if bricks_left == 0 { running = 0 }
+                    }
+                }
+            }
+        }
+
+        // Bola perdida por abajo
+        if by > 480 {
+            lives -= 1
+            if lives <= 0 {
+                running = 0
+            } else {
+                bx = 314
+                by = 300
+                vx = 4
+                vy = -4
+            }
+        }
+
+        // Limpiar ventana (ClearArea)
+        sys_write_byte(fd, 61)
+        sys_write_byte(fd, 0)
+        w_u16(fd, 4)
+        w_u32(fd, wid)
+        w_u16(fd, 0)
+        w_u16(fd, 0)
+        w_u16(fd, 640)
+        w_u16(fd, 480)
+
+        // Dibujar ladrillos vivos
+        for row in 0..3 {
+            let mut gc = gc_row0
+            if row == 1 { gc = gc_row1 }
+            else if row == 2 { gc = gc_row2 }
+            for col in 0..8 {
+                if bricks[row * 8 + col] == 1 {
+                    draw_rect(fd, wid, gc, 20 + col * 76, 44 + row * 30, 68, 22)
+                }
+            }
+        }
+
+        // Dibujar pala, bola, logo "PUNK", marcador y vidas
+        draw_rect(fd, wid, gc_paddle, px, py, pw, 14)
+        draw_rect(fd, wid, gc_ball, bx, by, bsz, bsz)
+        draw_glyph(fd, wid, gc_paddle, 294, 10, 83) // S
+        draw_glyph(fd, wid, gc_paddle, 307, 10, 77) // M
+        draw_glyph(fd, wid, gc_paddle, 320, 10, 80) // P
+        draw_glyph(fd, wid, gc_paddle, 333, 10, 76) // L
+        draw_score(fd, wid, gc_ball, 574, 10, score)
+        for lv in 0..lives {
+            draw_rect(fd, wid, gc_row0, 14 + lv * 18, 12, 12, 12)
+        }
+
+        sleep_ms(16)
+        frames += 1
+        if auto_test && frames >= 30 { running = 0 }
+    }
+
+    // DestroyWindow & close
+    sys_write_byte(fd, 4)
+    sys_write_byte(fd, 0)
+    w_u16(fd, 2)
+    w_u32(fd, wid)
+    sys_close(fd)
+
+    println("Fin de partida! Puntos = {} | Ladrillos restantes = {} | Vidas = {}", score, bricks_left, lives)
+    return 0
+}

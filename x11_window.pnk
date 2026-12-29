@@ -1,0 +1,190 @@
+// Ventana nativa Linux X11 en 100% punk puro (cero libc, cero libX11, cero C, cero Rust!)
+// Uso: ./punk examples/x11_window.pnk /tmp/x11_win && /tmp/x11_win "$XAUTHORITY"
+
+fn w_u16(fd: i64, v: i64) -> void {
+    sys_write_byte(fd, v & 255)
+    sys_write_byte(fd, (v >> 8) & 255)
+}
+
+fn w_u32(fd: i64, v: i64) -> void {
+    sys_write_byte(fd, v & 255)
+    sys_write_byte(fd, (v >> 8) & 255)
+    sys_write_byte(fd, (v >> 16) & 255)
+    sys_write_byte(fd, (v >> 24) & 255)
+}
+
+fn r_u16_le(v: &VecI64, off: i64) -> i64 {
+    return vec_get(v, off) | (vec_get(v, off + 1) << 8)
+}
+
+fn r_u32_le(v: &VecI64, off: i64) -> i64 {
+    return vec_get(v, off) | (vec_get(v, off + 1) << 8) | (vec_get(v, off + 2) << 16) | (vec_get(v, off + 3) << 24)
+}
+
+fn r_u16_be(v: &VecI64, off: i64) -> i64 {
+    return (vec_get(v, off) << 8) | vec_get(v, off + 1)
+}
+
+fn main() -> i64 {
+    let mut auth_name = vec_new()
+    let mut auth_data = vec_new()
+
+    if argc() >= 2 {
+        let mut auth_path = vec_new()
+        argv_read(1, &mut auth_path)
+        let mut raw = vec_new()
+        let rlen = fs_read_vpath(&auth_path, &mut raw)
+        if rlen >= 12 {
+            // Parse first Xauthority record: fam(2) addr_len(2)+addr disp_len(2)+disp name_len(2)+name data_len(2)+data
+            let mut pos = 2
+            let alen = r_u16_be(&raw, pos)
+            pos = pos + 2 + alen
+            let dlen = r_u16_be(&raw, pos)
+            pos = pos + 2 + dlen
+            let nlen = r_u16_be(&raw, pos)
+            pos = pos + 2
+            for i in 0..nlen {
+                vec_push(&mut auth_name, vec_get(&raw, pos + i))
+            }
+            pos = pos + nlen
+            let clen = r_u16_be(&raw, pos)
+            pos = pos + 2
+            for i in 0..clen {
+                vec_push(&mut auth_data, vec_get(&raw, pos + i))
+            }
+        }
+    }
+
+    let fd = x11_connect()
+    if fd < 0 {
+        println("No se pudo conectar a /tmp/.X11-unix/X0 (err={})", fd)
+        return 1
+    }
+
+    let nlen = vec_len(&auth_name)
+    let clen = vec_len(&auth_data)
+    let npad = (4 - (nlen % 4)) % 4
+    let cpad = (4 - (clen % 4)) % 4
+
+    // 1. X11 ClientInit (little-endian 'l', proto 11.0 + MIT-MAGIC-COOKIE-1)
+    sys_write_byte(fd, 108) // 'l'
+    sys_write_byte(fd, 0)
+    w_u16(fd, 11)
+    w_u16(fd, 0)
+    w_u16(fd, nlen)
+    w_u16(fd, clen)
+    w_u16(fd, 0)
+    for i in 0..nlen { sys_write_byte(fd, vec_get(&auth_name, i)) }
+    for i in 0..npad { sys_write_byte(fd, 0) }
+    for i in 0..clen { sys_write_byte(fd, vec_get(&auth_data, i)) }
+    for i in 0..cpad { sys_write_byte(fd, 0) }
+
+    // 2. Read 8-byte Setup Reply header
+    let status = sys_read_byte(fd)
+    let b1 = sys_read_byte(fd)
+    let maj = sys_read_byte(fd) | (sys_read_byte(fd) << 8)
+    let min = sys_read_byte(fd) | (sys_read_byte(fd) << 8)
+    let extra_words = sys_read_byte(fd) | (sys_read_byte(fd) << 8)
+    let extra_bytes = extra_words * 4
+
+    let mut setup = vec_new()
+    for i in 0..extra_bytes {
+        vec_push(&mut setup, sys_read_byte(fd))
+    }
+
+    if status != 1 {
+        println("X11 auth status={} (pasa $XAUTHORITY como argumento 1)", status)
+        sys_close(fd)
+        return 2
+    }
+
+    let rid_base = r_u32_le(&setup, 4)
+    let vendor_len = r_u16_le(&setup, 16)
+    let num_formats = vec_get(&setup, 21)
+    let vendor_pad = ((vendor_len + 3) / 4) * 4
+    let scr_off = 32 + vendor_pad + num_formats * 8
+
+    let root_win = r_u32_le(&setup, scr_off)
+    let root_vis = r_u32_le(&setup, scr_off + 32)
+    let root_depth = vec_get(&setup, scr_off + 38)
+
+    let wid = rid_base + 1
+    let gcid = rid_base + 2
+
+    // 3. CreateWindow (opcode 1, 9 words = 36 bytes, CWBackPixel = 2 -> #121620)
+    sys_write_byte(fd, 1)
+    sys_write_byte(fd, root_depth)
+    w_u16(fd, 9)
+    w_u32(fd, wid)
+    w_u32(fd, root_win)
+    w_u16(fd, 120)     // x
+    w_u16(fd, 120)     // y
+    w_u16(fd, 640)     // width
+    w_u16(fd, 400)     // height
+    w_u16(fd, 0)       // border
+    w_u16(fd, 1)       // InputOutput
+    w_u32(fd, root_vis)
+    w_u32(fd, 2)       // CWBackPixel
+    w_u32(fd, 1185312) // 0x121620
+
+    // 4. CreateGC (opcode 55, 5 words = 20 bytes, GCForeground = 4 -> #4CAFFF)
+    sys_write_byte(fd, 55)
+    sys_write_byte(fd, 0)
+    w_u16(fd, 5)
+    w_u32(fd, gcid)
+    w_u32(fd, wid)
+    w_u32(fd, 4)       // GCForeground
+    w_u32(fd, 5025791) // 0x4CAFFF
+
+    // 5. MapWindow (opcode 8, 2 words = 8 bytes)
+    sys_write_byte(fd, 8)
+    sys_write_byte(fd, 0)
+    w_u16(fd, 2)
+    w_u32(fd, wid)
+
+    // 6. Animate bouncing rectangle (45 frames @ ~60fps)
+    let mut bx = 60
+    let mut by = 60
+    let mut vx = 6
+    let mut vy = 4
+    let mut frame = 0
+    while frame < 45 {
+        // ClearArea (opcode 61, 4 words)
+        sys_write_byte(fd, 61)
+        sys_write_byte(fd, 0)
+        w_u16(fd, 4)
+        w_u32(fd, wid)
+        w_u16(fd, 0)
+        w_u16(fd, 0)
+        w_u16(fd, 640)
+        w_u16(fd, 400)
+
+        // PolyFillRectangle (opcode 70, 5 words)
+        sys_write_byte(fd, 70)
+        sys_write_byte(fd, 0)
+        w_u16(fd, 5)
+        w_u32(fd, wid)
+        w_u32(fd, gcid)
+        w_u16(fd, bx)
+        w_u16(fd, by)
+        w_u16(fd, 56)
+        w_u16(fd, 56)
+
+        bx += vx
+        by += vy
+        if bx <= 0 || bx + 56 >= 640 { vx = -vx }
+        if by <= 0 || by + 56 >= 400 { vy = -vy }
+        sleep_ms(16)
+        frame += 1
+    }
+
+    // 7. DestroyWindow (opcode 4, 2 words) & close
+    sys_write_byte(fd, 4)
+    sys_write_byte(fd, 0)
+    w_u16(fd, 2)
+    w_u32(fd, wid)
+    sys_close(fd)
+
+    println("X11 WINDOW OK (100% punk, 0 libc): proto={}.{} root={} depth={} frames={}", maj, min, root_win, root_depth, frame)
+    return 0
+}

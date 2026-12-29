@@ -1,0 +1,19 @@
+// Firmware bare-metal ESP32-C3 (RISC-V RV32IM) en 100% punk puro (cero ESP-IDF, cero C, cero Rust!)
+// Compilar a imagen flasheable Espressif 0xE9:
+//   ./punk --target=esp32c3 examples/esp32_blink.pnk /tmp/esp32c3_blink.bin
+// Flashear en placa ESP32-C3 conectada por USB:
+//   esptool.py --chip esp32c3 write_flash 0x0 /tmp/esp32c3_blink.bin
+
+fn main() -> i64 {
+    // 0x60004020 (1610629152) = GPIO_ENABLE_REG -> habilitar GPIO8 (bit 8 = 256)
+    mmio_write(1610629152, 256)
+    // 0x60004004 (1610629124) = GPIO_OUT_REG -> encender LED GPIO8
+    mmio_write(1610629124, 256)
+    let mut i = 0
+    while i < 500000 {
+        i = i + 1
+    }
+    // Apagar LED GPIO8
+    mmio_write(1610629124, 0)
+    return 0
+}

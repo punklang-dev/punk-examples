@@ -1,0 +1,52 @@
+// Servidor + cliente HTTP/1.1 real en 100% punk puro (cero libc, TCP IPv4 loopback + fork)
+
+fn send_http_ok(fd: i64) -> void {
+    // "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"
+    let mut msg = vec_new()
+    vec_push(&mut msg, 72) vec_push(&mut msg, 84) vec_push(&mut msg, 84) vec_push(&mut msg, 80) // HTTP
+    vec_push(&mut msg, 47) vec_push(&mut msg, 49) vec_push(&mut msg, 46) vec_push(&mut msg, 49) // /1.1
+    vec_push(&mut msg, 32) vec_push(&mut msg, 50) vec_push(&mut msg, 48) vec_push(&mut msg, 48) //  200
+    vec_push(&mut msg, 32) vec_push(&mut msg, 79) vec_push(&mut msg, 75)                        //  OK
+    vec_push(&mut msg, 13) vec_push(&mut msg, 10) vec_push(&mut msg, 13) vec_push(&mut msg, 10) // \r\n\r\n
+    vec_push(&mut msg, 79) vec_push(&mut msg, 75)                                               // OK
+    for i in 0..vec_len(&msg) {
+        sys_write_byte(fd, vec_get(&msg, i))
+    }
+}
+
+fn main() -> i64 {
+    let port = 21000 + (getpid() % 19000)
+    let srv = tcp_listen(port)
+    assert(srv >= 3)
+
+    let pid = sys_fork()
+    if pid == 0 {
+        let cli = tcp_connect_local(port)
+        assert(cli >= 3)
+        // Send minimal HTTP/1.1 GET
+        sys_write_byte(cli, 71) sys_write_byte(cli, 69) sys_write_byte(cli, 84) sys_write_byte(cli, 32) // GET 
+        sys_write_byte(cli, 47) sys_write_byte(cli, 13) sys_write_byte(cli, 10)                         // /\r\n
+        // Read response status ("HTTP/1.1 200 OK")
+        let mut resp = vec_new()
+        while true {
+            let b = sys_read_byte(cli)
+            if b < 0 { break }
+            vec_push(&mut resp, b)
+        }
+        sys_close(cli)
+        assert(vec_len(&resp) == 21)
+        assert(vec_get(&resp, 9) == 50 && vec_get(&resp, 10) == 48 && vec_get(&resp, 11) == 48) // "200"
+        assert(vec_get(&resp, 19) == 79 && vec_get(&resp, 20) == 75)                            // "OK"
+        exit_code(0)
+    }
+
+    let conn = tcp_accept(srv)
+    assert(conn >= 3)
+    for i in 0..7 { let ignored = sys_read_byte(conn) }
+    send_http_ok(conn)
+    sys_close(conn)
+    sys_close(srv)
+    sys_wait(pid)
+    println("HTTP/1.1 200 OK loopback verified on 127.0.0.1:{} (0 libc!)", port)
+    return 0
+}

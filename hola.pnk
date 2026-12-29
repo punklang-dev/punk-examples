@@ -1,0 +1,21 @@
+// Demo 100% self-hosted de punk con println, variables y bucle while!
+fn fib(n: i64) -> i64 {
+    let mut a = 0
+    let mut b = 1
+    let mut i = 0
+    while i < n {
+        let next = a + b
+        a = b
+        b = next
+        i = i + 1
+    }
+    return a
+}
+
+fn main() -> i64 {
+    let r = fib(10)
+    println("Hola desde punk 100% self-hosted!")
+    println("fib(10) = {}", r)
+    println("fib(20) = {}", fib(20))
+    return 0
+}

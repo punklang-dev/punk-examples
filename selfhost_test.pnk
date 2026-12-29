@@ -1,0 +1,4 @@
+// Programa de prueba compilado por punkc_self (el compilador escrito 100% en punk!)
+fn main() -> i64 {
+    return (2 + 3) * (10 + 1)
+}
