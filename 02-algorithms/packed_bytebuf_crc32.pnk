@@ -1,0 +1,44 @@
+// ============================================================================
+// punk 0.7.0 Showcase: Packed 1-Byte `ByteBuf` (8x Less RAM) + CRC-32 + if-expr
+// Fills a 65,536-byte packed u8 buffer (only 64 KB heap vs 512 KB VecI64!),
+// computes standard IEEE 802.3 CRC-32, and demonstrates `if`-expr + `..=`.
+// ============================================================================
+
+fn clamp_byte(v: i64) -> i64 {
+    return if v < 0 { 0 } else if v > 255 { 255 } else { v }
+}
+
+fn fill_pattern(b: &mut ByteBuf, n: i64) -> void {
+    let mut i = 0
+    while i < n {
+        buf_set(b, i, clamp_byte((i * 37 + 17) & 255))
+        i += 1
+    }
+}
+
+fn crc32_bytebuf(b: &ByteBuf, n: i64) -> i64 {
+    let mut crc = 4294967295 // 0xFFFFFFFF
+    let mut i = 0
+    while i < n {
+        crc = crc ^ buf_get(b, i)
+        for bit in 0..8 {
+            let lsb = crc & 1
+            crc = (crc >> 1) & 2147483647
+            if lsb != 0 { crc = crc ^ 3988292384 } // 0xEDB88320
+        }
+        i += 1
+    }
+    return crc ^ 4294967295
+}
+
+fn main() {
+    let mut data = buf_filled(65536, 0) // 64 KB packed u8 buffer (0 GC, automatic RAII)
+    fill_pattern(&mut data, buf_len(&data))
+    let c = crc32_bytebuf(&data, buf_len(&data))
+    let mut check_sum = 0
+    for k in 0..=15 { check_sum += buf_get(&data, k) }
+    println("=== punk 0.7.0 Packed ByteBuf (64 KB u8, 8x Less RAM) ===")
+    println("Buffer length : {} bytes", buf_len(&data))
+    println("First 16 sum  : {}", check_sum)
+    println("IEEE CRC-32   : {}", c)
+}

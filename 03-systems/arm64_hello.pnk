@@ -1,0 +1,17 @@
+// ============================================================================
+// punk 0.7.0 Native ARM64 (AArch64) Cross-Compilation Example
+// Build for Linux ARM64 (Raspberry Pi, AWS Graviton, Apple Silicon Linux VM):
+//   ../punk/punk --target=arm64 03-systems/arm64_hello.pnk arm64_hello
+//   file arm64_hello  -> ELF 64-bit LSB executable, ARM aarch64, statically linked
+// ============================================================================
+
+fn tail_fib(n: i64, a: i64, b: i64) -> i64 {
+    if n <= 0 { return a }
+    return tail_fib(n - 1, b, a + b) // Compiled to true ARM64 `b` tail-call (O(1) stack)
+}
+
+fn main() {
+    let f20 = tail_fib(20, 0, 1)
+    let ok = if f20 == 6765 { f20 } else { -1 }
+    println("{}", ok)
+}

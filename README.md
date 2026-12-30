@@ -1,8 +1,8 @@
 # punk-examples
 
-Curated, real-world, zero-dependency examples for learning and mastering [**punk 0.6.0**](https://github.com/punklang-dev/punk) — organized progressively from your first variables to algorithms, 500,000-deep Tail-Call Optimization & 128-bit SSE2 auto-vectorization, raw Linux syscalls, ESP32-C3 firmware, and 60fps 3D games.
+Curated, real-world, zero-dependency examples for learning and mastering [**punk 0.7.0**](https://github.com/punklang-dev/punk) — organized progressively from your first variables to algorithms, 500,000-deep Tail-Call Optimization & 128-bit SSE2 auto-vectorization, packed 1-byte `ByteBuf` CRC-32, native ARM64 (AArch64) cross-compilation, raw Linux syscalls, ESP32-C3 firmware, and 60fps 3D games.
 
-Every single example is verified with **`punk 0.6.0`** (`./run_all.sh`) and compiles directly to native x86-64 / RISC-V machine code with **0 LLVM, 0 `libc`, 0 `libX11`, and 0 GC**.
+Every single example is verified with **`punk 0.7.0`** (`./run_all.sh`) and compiles directly to native x86-64 / ARM64 / RISC-V machine code with **0 LLVM, 0 `libc`, 0 `libX11`, and 0 GC**.
 
 ---
 
@@ -18,7 +18,7 @@ git clone https://github.com/punklang-dev/punk-examples.git
 # Validate syntax/types/borrows without codegen:
 ./punk/punk check punk-examples/02-algorithms/tail_recursion_and_simd.pnk
 
-# Verify & compile all 19 examples in one shot:
+# Verify & compile all 21 examples (incl. --json check + ARM64 + ESP32-C3):
 cd punk-examples && ./run_all.sh ../punk/punk ../punk/punkc
 ```
 
@@ -43,7 +43,8 @@ Idiomatic, zero-GC implementations showcasing `punk 0.6.0`'s 4-phase native opti
 
 | Example | Binary Size | Highlights |
 |---|---:|---|
-| [`tail_recursion_and_simd.pnk`](02-algorithms/tail_recursion_and_simd.pnk) | 3.1 KB | **NEW in 0.6.0**: 500,000-deep `jmp rel32` Tail-Call Optimization (O(1) stack), 1M-element SSE2 auto-vectorized fill/sum, `arr[i] +=`, `~` NOT, `for`+`continue`. |
+| [`packed_bytebuf_crc32.pnk`](02-algorithms/packed_bytebuf_crc32.pnk) | 2.1 KB | **NEW in 0.7.0**: 64 KB packed 1-byte `ByteBuf` (8× less RAM than `VecI64`), IEEE 802.3 CRC-32, BCE hoisting, `if` expressions, `..=`, and cost-based inlining. |
+| [`tail_recursion_and_simd.pnk`](02-algorithms/tail_recursion_and_simd.pnk) | 3.1 KB | 500,000-deep `jmp rel32` Tail-Call Optimization (O(1) stack), 1M-element SSE2 auto-vectorized fill/sum, `arr[i] +=`, `~` NOT, `for`+`continue`. |
 | [`mandelbrot_ascii.pnk`](02-algorithms/mandelbrot_ascii.pnk) | 2.1 KB | **NEW in 0.6.0**: Live 76×28 ASCII Mandelbrot fractal rendered in fixed-point Q12 via raw `sys_write_byte` (0 `libc`, `< 1 ms`). |
 | [`prime_sieve.pnk`](02-algorithms/prime_sieve.pnk) | 1.6 KB | Sieve of Eratosthenes counting all 9,592 primes below 100,000 (variable-stride BCE + direct SIB `mov`, 1.00× parity with `gcc -O3`). |
 | [`quicksort_and_bsearch.pnk`](02-algorithms/quicksort_and_bsearch.pnk) | 3.1 KB | Recursive in-place Quicksort (Lomuto partition) + O(log n) Binary Search + sortedness verification. |
@@ -62,6 +63,7 @@ Idiomatic, zero-GC implementations showcasing `punk 0.6.0`'s 4-phase native opti
 |---|---:|---|
 | [`http_server.pnk`](03-systems/http_server.pnk) | **3.3 KB** | Pure Linux syscall TCP HTTP/1.1 web server (0 `libc`). |
 | [`x11_window.pnk`](03-systems/x11_window.pnk) | **6.9 KB** | Raw X11 protocol GUI window over Unix socket (0 `libX11`). |
+| [`arm64_hello.pnk`](03-systems/arm64_hello.pnk) | **540 B** | **NEW in 0.7.0**: Standalone Linux ARM64 (AArch64) ELF64 binary with `svc #0` + TCO (`./punk --target=arm64 03-systems/arm64_hello.pnk arm64_hello`). |
 | [`esp32_blink.pnk`](03-systems/esp32_blink.pnk) | **128 B** | Bare-metal RISC-V RV32IM GPIO LED blink firmware (`./punk --target=esp32c3 03-systems/esp32_blink.pnk blink.bin`). |
 
 ---
