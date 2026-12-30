@@ -1,0 +1,48 @@
+// ============================================================================
+// ASCII Mandelbrot Fractal Renderer (Fixed-Point Q12, 0 libc, < 2 KB ELF64)
+// Computes a 76x28 view of the Mandelbrot set in pure integer arithmetic and
+// streams ASCII shade glyphs directly to stdout via raw Linux sys_write_byte.
+// ============================================================================
+
+fn mandel_iter(cx: i64, cy: i64, max_it: i64) -> i64 {
+    let mut x = 0
+    let mut y = 0
+    let mut it = 0
+    while it < max_it {
+        let xx = (x * x) >> 12
+        let yy = (y * y) >> 12
+        if xx + yy > 16384 { break } // |z|^2 > 4.0 in Q12 (4 << 12 = 16384)
+        let xy = (x * y) >> 11       // 2 * x * y in Q12
+        x = xx - yy + cx
+        y = xy + cy
+        it += 1
+    }
+    return it
+}
+
+fn main() {
+    let palette = bytes(" .:-=+*#%@")
+    let max_it = 48
+    let width = 76
+    let height = 28
+    let mut inside_count = 0
+
+    println("=== punk Native Mandelbrot Set (76x28, Q12 Fixed-Point, 0 libc) ===")
+    let mut py = 0
+    while py < height {
+        let cy = -4915 + (py * 9830) / height // [-1.2, +1.2] in Q12
+        let mut px = 0
+        while px < width {
+            let cx = -8601 + (px * 11468) / width // [-2.1, +0.7] in Q12
+            let it = mandel_iter(cx, cy, max_it)
+            if it == max_it { inside_count += 1 }
+            let mut idx = (it * 9) / max_it
+            if idx > 9 { idx = 9 }
+            sys_write_byte(1, palette[idx])
+            px += 1
+        }
+        sys_write_byte(1, 10) // '\n'
+        py += 1
+    }
+    println("Points inside Mandelbrot set: {}", inside_count)
+}

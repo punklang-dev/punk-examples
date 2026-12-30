@@ -1,0 +1,82 @@
+// ============================================================================
+// punk 0.6.0 Showcase: Tail-Call Optimization (O(1) Stack) & SSE2 SIMD Loops
+// Demonstrates real general optimizations in punk's 4-phase native compiler:
+//   1. True jmp rel32 TCO verified at 500,000 recursive frames (0 stack growth)
+//   2. Auto-vectorized 128-bit SSE2 fills & sums + Bounds-Check Elimination
+//   3. Compound array updates (arr[i] +=), bitwise NOT (~), for + continue
+// ============================================================================
+
+fn tail_sum(n: i64, acc: i64) -> i64 {
+    if n <= 0 { return acc }
+    return tail_sum(n - 1, acc + n)
+}
+
+fn tail_gcd(a: i64, b: i64) -> i64 {
+    if b == 0 { return a }
+    return tail_gcd(b, a % b)
+}
+
+fn tail_collatz(n: i64, steps: i64) -> i64 {
+    if n <= 1 { return steps }
+    if (n & 1) == 0 { return tail_collatz(n >> 1, steps + 1) }
+    return tail_collatz(n * 3 + 1, steps + 1)
+}
+
+// Auto-vectorized by punk 0.6.0 via BCE + 8x unrolled SSE2 movdqu/paddq
+fn fill_linear(a: &mut VecI64, n: i64, base: i64) -> void {
+    let mut i = 0
+    while i < n {
+        a[i] = base + i
+        i += 1
+    }
+}
+
+// Auto-vectorized by punk 0.6.0 via BCE + 4-accumulator SSE2 paddq
+fn sum_simd(a: &VecI64, n: i64) -> i64 {
+    let mut total = 0
+    let mut i = 0
+    while i < n {
+        total += a[i]
+        i += 1
+    }
+    return total
+}
+
+// Constant-strided BCE + compound array update (arr[i] +=) + bitwise NOT (~)
+fn boost_even_slots(a: &mut VecI64, n: i64, bonus: i64) -> void {
+    let mask = ~1 & 7
+    let mut i = 0
+    while i < n {
+        a[i] += bonus + mask
+        i += 2
+    }
+}
+
+fn main() {
+    println("=== punk 0.6.0: True TCO (500k depth) + SSE2 Auto-Vectorization ===")
+
+    // 1. 500,000-deep tail recursion (would instantly stack-overflow without TCO!)
+    let s500k = tail_sum(500000, 0)
+    println("tail_sum(500000)         = {} (O(1) stack)", s500k)
+    println("tail_gcd(1071, 462)      = {}", tail_gcd(1071, 462))
+    println("tail_collatz(837799)     = {} steps", tail_collatz(837799, 0))
+
+    // 2. Auto-vectorized 1,000,000-element linear fill + SSE2 reduction
+    let n = 1000000
+    let mut data = vec_filled(n, 0)
+    fill_linear(&mut data, n, 1)
+    let total = sum_simd(&data, n)
+    println("SSE2 sum(1..1,000,000)   = {}", total)
+
+    // 3. Strided compound assignment (arr[i] +=) + bitwise NOT (~) + for/continue
+    let mut hist = vec_filled(10, 0)
+    boost_even_slots(&mut hist, 10, 4) // even slots get 4 + (~1 & 7) = 4 + 6 = 10
+    let mut odd_idx_sum = 0
+    for i in 0..10 {
+        if (i & 1) == 0 { continue }
+        hist[i] += i * 10
+        odd_idx_sum += hist[i]
+    }
+    println("hist[0] (even, boosted)  = {}", hist[0])
+    println("odd_idx_sum (for+cont)   = {}", odd_idx_sum)
+}
